@@ -5,7 +5,7 @@ After=mmdvmhost.service dmrgateway.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/hotspot-config-guard.sh --enforce
+ExecStart=/opt/mortemhive/bin/hotspot-config-guard.sh --enforce
 
 [Install]
 WantedBy=multi-user.target

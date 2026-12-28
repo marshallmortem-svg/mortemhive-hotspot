@@ -21,7 +21,7 @@
 #   header); parse log timestamps as UTC (negative age kept it stuck 'live');
 #   numeric DMR IDs now resolve to callsigns via DMRIds.dat (TSV, cached).
 # v1.1 (Nyx, 2026-10-02): select newest MMDVM/DMRGateway log by mtime (UTC naming).
-# Deployed as /usr/local/sbin/hotspot-oled-dash.py, systemd unit hotspot-oled.service.
+# Deployed as /opt/mortemhive/bin/hotspot-oled-dash.py, systemd unit hotspot-oled.service.
 # Panel class from /etc/mmdvmhost [OLED] Type (3 = SSD1306, 6 = SH1106).
 import configparser
 import glob

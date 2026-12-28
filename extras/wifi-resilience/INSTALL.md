@@ -12,7 +12,7 @@ Install on a running hotspot:
 ```
 sudo mount -o remount,rw /
 sudo cp wifi-powersave-off.service /etc/systemd/system/
-sudo cp hotspot-netwatch.sh /usr/local/sbin/ && sudo chmod 755 /usr/local/sbin/hotspot-netwatch.sh
+sudo install -D -m 755 hotspot-netwatch.sh /opt/mortemhive/bin/hotspot-netwatch.sh
 sudo cp hotspot-netwatch.service hotspot-netwatch.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now wifi-powersave-off.service hotspot-netwatch.timer

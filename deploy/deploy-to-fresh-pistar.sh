@@ -18,7 +18,7 @@ export SSHPASS="${2:-${SSHPASS:-raspberry}}"   # sshpass -e: never on the comman
 H="pi-star@${TARGET}"
 KIT="$(cd "$(dirname "$0")/.." && pwd)"
 FRESH="${FRESH:-0}"
-BIN=/usr/local/sbin
+BIN=/opt/mortemhive/bin
 
 SSH=(sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "$H")
 SCP=(sshpass -e scp -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
@@ -77,6 +77,11 @@ chmod 600 "$w"
 install -d -m 755 "$BIN"
 for s in hotspot-oled-dash.py hotspot-config-guard.sh hotspot-display-assert.sh; do
   install -m 755 "$T/$s" "$BIN/$s"
+done
+# v1.3 and older put these into /usr/local/sbin, which is Pi-Star's own git
+# checkout (pulled nightly) — remove our stray copies from there.
+for s in hotspot-oled-dash.py hotspot-config-guard.sh hotspot-display-assert.sh hotspot-finish-setup.sh hotspot-netwatch.sh; do
+  rm -f "/usr/local/sbin/$s"
 done
 install -m 644 "$T/hotspot-oled.service" "$T/hotspot-config-guard.service" /etc/systemd/system/
 install -d /etc/systemd/system.conf.d /etc/sysctl.d \

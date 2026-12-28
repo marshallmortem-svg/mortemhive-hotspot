@@ -150,7 +150,7 @@ Quick checks:
     for u in mmdvmhost dmrgateway hotspot-oled; do echo "$u: $(systemctl is-active $u)"; done
     grep -n "^Callsign=\|^Id=" /etc/mmdvmhost /etc/dmrgateway         # identity lines
     grep "^Display=" /etc/mmdvmhost                                    # want: Display=None
-    /usr/local/sbin/hotspot-config-guard.sh && echo CONFIGURED         # guard state
+    /opt/mortemhive/bin/hotspot-config-guard.sh && echo CONFIGURED         # guard state
     cat /run/hotspot-guard.reason 2>/dev/null                          # why it is held off
     journalctl -u hotspot-oled -b --no-pager | tail -20                # dashboard log
     grep "Logged into the master" /var/log/pi-star/DMRGateway-*.log    # network logins

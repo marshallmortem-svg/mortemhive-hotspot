@@ -29,11 +29,11 @@ install -m 644 "$KIT/image/configs/mmdvmhost"                    "$WORK/root/etc
 install -m 644 "$KIT/image/configs/dmrgateway"                   "$WORK/root/etc/dmrgateway"
 install -m 644 "$KIT/image/configs/aprsgateway"                  "$WORK/root/etc/aprsgateway"
 install -m 600 "$KIT/image/configs/wpa_supplicant.conf"          "$WORK/root/etc/wpa_supplicant/wpa_supplicant.conf"
-install -m 755 "$KIT/image/scripts/hotspot-oled-dash.py"         "$WORK/root/usr/local/sbin/hotspot-oled-dash.py"
+install -D -m 755 "$KIT/image/scripts/hotspot-oled-dash.py" "$WORK/root/opt/mortemhive/bin/hotspot-oled-dash.py"
 install -m 644 "$KIT/image/systemd/hotspot-oled.service"         "$WORK/root/etc/systemd/system/hotspot-oled.service"
-install -m 755 "$KIT/image/scripts/hotspot-config-guard.sh"      "$WORK/root/usr/local/sbin/hotspot-config-guard.sh"
+install -D -m 755 "$KIT/image/scripts/hotspot-config-guard.sh" "$WORK/root/opt/mortemhive/bin/hotspot-config-guard.sh"
 install -m 644 "$KIT/image/systemd/hotspot-config-guard.service" "$WORK/root/etc/systemd/system/hotspot-config-guard.service"
-install -m 755 "$KIT/image/scripts/hotspot-display-assert.sh"    "$WORK/root/usr/local/sbin/hotspot-display-assert.sh"
+install -D -m 755 "$KIT/image/scripts/hotspot-display-assert.sh" "$WORK/root/opt/mortemhive/bin/hotspot-display-assert.sh"
 mkdir -p "$WORK/root/etc/systemd/system.conf.d" "$WORK/root/etc/sysctl.d"
 install -m 644 "$KIT/image/systemd/watchdog.conf"                "$WORK/root/etc/systemd/system.conf.d/watchdog.conf"
 install -m 644 "$KIT/image/systemd/99-wedge-autoreap.conf"       "$WORK/root/etc/sysctl.d/99-wedge-autoreap.conf"
@@ -46,7 +46,8 @@ mkdir -p "$WORK/root/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/hotspot-oled.service "$WORK/root/etc/systemd/system/multi-user.target.wants/hotspot-oled.service"
 ln -sf /etc/systemd/system/hotspot-config-guard.service "$WORK/root/etc/systemd/system/multi-user.target.wants/hotspot-config-guard.service"
 
-cat > "$WORK/root/usr/local/sbin/hotspot-finish-setup.sh" <<'FIN'
+mkdir -p "$WORK/root/opt/mortemhive/bin"
+cat > "$WORK/root/opt/mortemhive/bin/hotspot-finish-setup.sh" <<'FIN'
 #!/bin/bash
 # One-time first-boot finisher: install the OLED dashboard python deps
 # (needs internet once). Safe to leave in place; it no-ops when satisfied.
@@ -78,7 +79,7 @@ else
   logger -t hotspot-finish-setup "OLED deps NOT installed (offline?) - will retry at next boot" 2>/dev/null || true
 fi
 FIN
-chmod 755 "$WORK/root/usr/local/sbin/hotspot-finish-setup.sh"
+chmod 755 "$WORK/root/opt/mortemhive/bin/hotspot-finish-setup.sh"
 cat > "$WORK/root/etc/systemd/system/hotspot-finish-setup.service" <<'UNIT'
 [Unit]
 Description=MortemHive Hotspot first-boot finisher (OLED deps)
@@ -86,7 +87,7 @@ After=network-online.target
 Wants=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/hotspot-finish-setup.sh
+ExecStart=/opt/mortemhive/bin/hotspot-finish-setup.sh
 RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
@@ -129,9 +130,9 @@ echo "== [7/9] PII audit — LAST, over everything injected incl. boot =="
 FILES=(
   "$WORK/root/etc/mmdvmhost" "$WORK/root/etc/dmrgateway" "$WORK/root/etc/aprsgateway"
   "$WORK/root/etc/wpa_supplicant/wpa_supplicant.conf"
-  "$WORK/root/usr/local/sbin/hotspot-oled-dash.py" "$WORK/root/usr/local/sbin/hotspot-finish-setup.sh"
-  "$WORK/root/usr/local/sbin/hotspot-config-guard.sh"
-  "$WORK/root/usr/local/sbin/hotspot-display-assert.sh"
+  "$WORK/root/opt/mortemhive/bin/hotspot-oled-dash.py" "$WORK/root/opt/mortemhive/bin/hotspot-finish-setup.sh"
+  "$WORK/root/opt/mortemhive/bin/hotspot-config-guard.sh"
+  "$WORK/root/opt/mortemhive/bin/hotspot-display-assert.sh"
   "$WORK/root/etc/systemd/system/hotspot-oled.service" "$WORK/root/etc/systemd/system/hotspot-finish-setup.service"
   "$WORK/root/etc/systemd/system/hotspot-config-guard.service"
   "$WORK/root/etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf"
