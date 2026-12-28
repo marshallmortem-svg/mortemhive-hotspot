@@ -4,7 +4,7 @@
 44b7d66ffb764d3853e023c99c203032c5a044853aed12a3277e7c1ea032443c  etc/wpa_supplicant/wpa_supplicant.conf
 ed5c01b0171a8e988e3c0c13af9ce36951149d732cbbb3ce10ce5e77f05c7b6a  usr/local/sbin/hotspot-oled-dash.py
 d3d3578c499c8c7d49cd933a0dbfdea36e5a0cde323755a3bfc3ecd7a5d6b508  usr/local/sbin/hotspot-config-guard.sh
-d95c88deb8eb9f2419ad2144bc10a6e16405659d2c0cb42c884e1453da52ef51  usr/local/sbin/hotspot-display-assert.sh
+e43677bd2b3cf7e6963b42e1c5f0d0d3924e9847a388839e7e7bdb29f650a8be  usr/local/sbin/hotspot-display-assert.sh
 885886d235537d2dc1b294d4fa120e20f295758eec488a9b9c7fde27aaf0fb2f  etc/systemd/system/hotspot-oled.service
 da92d00f3ceac9e7ccd8ed25b595248adc26133646fc932ab2f643f6604cd461  etc/systemd/system/hotspot-config-guard.service
 1a3550b6427a73954d7752b56f39da113c68de2f1a396b8b97b86f3315ecbecf  etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf
