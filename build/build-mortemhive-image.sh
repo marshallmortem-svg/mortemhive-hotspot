@@ -52,8 +52,14 @@ cat > "$WORK/root/usr/local/sbin/hotspot-finish-setup.sh" <<'FIN'
 # (needs internet once). Safe to leave in place; it no-ops when satisfied.
 # Retries on every boot until the deps are actually importable; disables
 # itself only on success (an offline first boot is not a dead end).
+# v1.4: systemctl disable writes to /etc, so it must run while / is rw —
+# remount rw, disable, THEN remount ro, on every success path.
+was_ro=0; findmnt -no OPTIONS / 2>/dev/null | grep -qw ro && was_ro=1
+relock() { sync; [ "$was_ro" = 1 ] && mount -o remount,ro / 2>/dev/null; return 0; }
 if python3 -c "import luma.oled" 2>/dev/null; then
+  mount -o remount,rw / 2>/dev/null
   systemctl disable hotspot-finish-setup.service 2>/dev/null
+  relock
   exit 0
 fi
 systemctl stop hotspot-oled.service 2>/dev/null
@@ -62,12 +68,13 @@ apt-get update -qq
 apt-get install -y libopenjp2-7 python3-pip
 pip3 install --default-timeout 100 luma.oled==3.16.0 luma.core==2.6.0 pillow==11.2.1 smbus2==0.6.1 RPi.GPIO==0.7.0 \
   || pip3 install --break-system-packages --default-timeout 100 luma.oled==3.16.0 luma.core==2.6.0 pillow==11.2.1 smbus2==0.6.1 RPi.GPIO==0.7.0
-sync; mount -o remount,ro / 2>/dev/null
 if python3 -c "import luma.oled" 2>/dev/null; then
-  systemctl restart hotspot-oled.service
   systemctl disable hotspot-finish-setup.service 2>/dev/null
+  relock
+  systemctl restart hotspot-oled.service
   logger -t hotspot-finish-setup "OLED deps installed; finisher disabled" 2>/dev/null || true
 else
+  relock
   logger -t hotspot-finish-setup "OLED deps NOT installed (offline?) - will retry at next boot" 2>/dev/null || true
 fi
 FIN
