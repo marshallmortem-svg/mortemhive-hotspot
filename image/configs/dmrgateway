@@ -67,12 +67,35 @@ Name=BM_3102_United_States
 Location=1
 
 [DMR Network 2]
+# DMR+ slot — owned by the Pi-Star dashboard ("Enable DMR+"); Apply Changes
+# rewrites Address/Port/Password/Name here, so nothing of ours lives in it.
+Enabled=0
+Name=DMR+
+Address=127.0.0.1
+Port=62030
+Password=
+Location=0
+Debug=0
+
+[DMR Network 3]
+Enabled=0
+Name=HBLink
+Address=1.2.3.4
+Port=5555
+TGRewrite=2,11,2,11,1
+Password="PASSWORD"
+Location=0
+Debug=0
+TGRewrite0=2,11,2,11,1
+
+# TGIF — moved from Network 2 in v1.4 (Network 2 is the dashboard's DMR+ slot).
+# Ships DISABLED. Enable + set Password via Expert -> Full Edit -> DMR GW.
+[DMR Network 4]
 Enabled=0
 Name=TGIF_Network
 Address=tgif.network
 Port=62031
 Password=
-Id=1234567
 Location=0
 Debug=0
 PCRewrite1=1,4009990,1,9990,1
@@ -85,17 +108,6 @@ SrcRewrite1=1,9990,1,4009990,1
 SrcRewrite2=2,9990,2,4009990,1
 SrcRewrite3=1,1,1,4000001,999999
 SrcRewrite4=2,1,2,4000001,999999
-
-[DMR Network 3]
-Enabled=0
-Name=HBLink
-Address=1.2.3.4
-Port=5555
-TGRewrite=2,11,2,11,1
-Password="PASSWORD"
-Location=0
-Debug=0
-TGRewrite0=2,11,2,11,1
 
 [GPSD]
 Enable=0
