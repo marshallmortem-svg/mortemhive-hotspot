@@ -146,8 +146,14 @@ FILES=(
 # content-scan exactly the files this kit installs (stock upstream files have
 # public author credits that would false-positive); then sweep the WHOLE card
 # for personal-looking file NAMES.
+# v1.4: also content-scan every top-level text file on the FAT boot partition
+# (where a user would drop wpa_supplicant.conf / mortemhive-settings.conf —
+# neither may ever ship), and check callsign-shaped NAMES in the boot
+# partition and the dirs MortemHive owns.
+while IFS= read -r -d '' bf; do FILES+=("$bf"); done < <(find "$WORK/boot" -maxdepth 1 -type f \( -iname '*.txt' -o -iname '*.conf' \) -print0)
 bash "$KIT/build/pii-audit.sh" "${FILES[@]}"
 bash "$KIT/build/pii-audit.sh" --filename-only "$WORK/root" "$WORK/boot"
+bash "$KIT/build/pii-audit.sh" --filename-only --generic-names "$WORK/boot" "$WORK/root/opt/mortemhive" "$WORK/root/etc/systemd/system"
 
 echo "== [8/9] unmount + repack =="
 sync
