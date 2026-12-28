@@ -39,7 +39,9 @@ install -m 644 "$KIT/image/systemd/watchdog.conf"                "$WORK/root/etc
 install -m 644 "$KIT/image/systemd/99-wedge-autoreap.conf"       "$WORK/root/etc/sysctl.d/99-wedge-autoreap.conf"
 mkdir -p "$WORK/root/etc/systemd/system/mmdvmhost.service.d" "$WORK/root/etc/systemd/system/dmrgateway.service.d"
 install -m 644 "$KIT/image/systemd/mmdvmhost-guard.conf"         "$WORK/root/etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf"
-install -m 644 "$KIT/image/systemd/dmrgateway-guard.conf"        "$WORK/root/etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf"
+install -m 644 "$KIT/image/systemd/mmdvmhost-oled-repaint.conf"   "$WORK/root/etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf"
+install -m 644 "$KIT/image/systemd/dmrgateway-guard.conf"        "$WORK/root/etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf"
+  "$WORK/root/etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf"
 
 echo "== [4/9] enable services + first-boot finisher =="
 mkdir -p "$WORK/root/etc/systemd/system/multi-user.target.wants"
@@ -136,6 +138,7 @@ FILES=(
   "$WORK/root/etc/systemd/system/hotspot-oled.service" "$WORK/root/etc/systemd/system/hotspot-finish-setup.service"
   "$WORK/root/etc/systemd/system/hotspot-config-guard.service"
   "$WORK/root/etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf"
+  "$WORK/root/etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf"
   "$WORK/root/etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf"
   "$WORK/root/etc/systemd/system.conf.d/watchdog.conf" "$WORK/root/etc/sysctl.d/99-wedge-autoreap.conf"
   "$WORK/boot/MORTEMHIVE-README.txt"

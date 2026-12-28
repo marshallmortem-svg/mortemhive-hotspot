@@ -8,6 +8,7 @@ e43677bd2b3cf7e6963b42e1c5f0d0d3924e9847a388839e7e7bdb29f650a8be  opt/mortemhive
 d1c0f1a76d1acd6ea4337eb01c0c5c1bbc1d68b65aaa3dc616dd44b74ba32a46  etc/systemd/system/hotspot-oled.service
 d27d69e49662aafde7c8866c784e33e18e2d429fcaa415cc3f7a751df7e8c5de  etc/systemd/system/hotspot-config-guard.service
 812a216a6d50f88eb56297eec4c2800f032a3745fe672ea7bd0ab6f809e8c0cb  etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf
+4642c3419097a748d8f57eeab1ebe606048ff7e8155106bfbaf496de0c733a28  etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf
 6521be5a5301307e012eed76003952c3f7b79a829c205ac5454670651e385587  etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf
 97f48974feac6a2cecef33d81ee3bf703405cfd33e213b68ce1c6cbf6cdb29ac  etc/systemd/system.conf.d/watchdog.conf
 a7ff8cdbc88391d153ede049ddff1c69041a4040e504671827f7edca2976c972  etc/sysctl.d/99-wedge-autoreap.conf

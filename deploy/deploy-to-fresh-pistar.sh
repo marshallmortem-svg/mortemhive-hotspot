@@ -43,6 +43,7 @@ FILES=(
   image/systemd/hotspot-oled.service image/systemd/hotspot-config-guard.service
   image/systemd/watchdog.conf image/systemd/99-wedge-autoreap.conf
   image/systemd/mmdvmhost-guard.conf image/systemd/dmrgateway-guard.conf
+  image/systemd/mmdvmhost-oled-repaint.conf
 )
 "${SSH[@]}" 'rm -rf /tmp/mortemhive && mkdir -p /tmp/mortemhive'
 for f in "${FILES[@]}"; do "${SCP[@]}" "$KIT/$f" "$H:/tmp/mortemhive/"; done
@@ -89,6 +90,7 @@ install -d /etc/systemd/system.conf.d /etc/sysctl.d \
 install -m 644 "$T/watchdog.conf" /etc/systemd/system.conf.d/watchdog.conf
 install -m 644 "$T/99-wedge-autoreap.conf" /etc/sysctl.d/99-wedge-autoreap.conf
 install -m 644 "$T/mmdvmhost-guard.conf" /etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf
+install -m 644 "$T/mmdvmhost-oled-repaint.conf" /etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf
 install -m 644 "$T/dmrgateway-guard.conf" /etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf
 systemctl daemon-reload
 systemctl enable hotspot-oled.service hotspot-config-guard.service
