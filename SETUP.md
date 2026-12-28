@@ -32,13 +32,11 @@ The image has a built-in **no-transmit guard**: the modem refuses to start while
 identity is still a placeholder, so nothing transmits until this step is done. While it is not
 configured, the OLED shows "SET CALLSIGN + ID" — that is expected, not a fault.
 
-**One detail that stops people:** the guard watches the DMR ID in more than one place — not
-just the single box on the Configuration page. After setting your Callsign and DMR ID, open
-**Expert -> Quick Edit -> DMR GW** and make sure every `Id` field shows your real DMR ID —
-in `[DMR Network 1]`, `[DMR Network 2]`, and any `[XLX Network]` — then Save. Do the same
-inside **Expert -> Quick Edit -> MMDVMHost** (`[General]` and any other section with an
-`Id`). One leftover `1234567` anywhere keeps the modem held off — the OLED keeps saying
-`SET CALLSIGN + ID` until every one is real.
+**What the guard checks (v1.4):** the Callsign and DMR ID on the Configuration page, plus any
+DMR network you have *switched on* in DMRGateway — its `Id` must be your DMR ID (an extra
+2-digit ESSID is fine) and its password must not still be `CHANGE_ME`. Networks that are
+switched off (TGIF as shipped, XLX) are ignored, so there is nothing to hand-edit. If the modem
+is held off, the OLED tells you why (for example `BM password not set`).
 
 Also on the Configuration page: the **Radio/Modem** dropdown ("What kind of radio or modem
 hardware do you have?"). Pick the entry matching your board — the common Zero-size MMDVM_HS_Hat
@@ -48,9 +46,12 @@ the dashboard rewrite the modem port settings when you apply.
 ## 3. BrandMeister (browser)
 
 1. Register at brandmeister.network, then open SelfCare and set a **Hotspot Security** entry.
-2. In the Pi-Star dashboard: **Configuration** page -> **DMR Master** dropdown -> choose
-   "BrandMeister 3102 (United States)".
-3. A security box appears — put your BrandMeister Hotspot Security value there.
+2. In the Pi-Star dashboard: **Configuration** page -> **DMR Configuration** -> leave
+   **DMR Master** set to **DMRGateway**. Do **not** pick a BrandMeister server in the DMR Master
+   box — that bypasses DMRGateway, and the gateway then refuses to run.
+3. In the separate **BrandMeister Master** box choose **BM_3102_United_States**, make sure
+   BrandMeister is enabled, and put your Hotspot Security value in the **BrandMeister Password**
+   box. Leave **DMR+** disabled.
 4. Apply Changes.
 
 Success check: the dashboard front page shows your network login status, and the OLED's bottom
@@ -60,11 +61,15 @@ line shows "NET✓" once things are up.
 
 1. Register at tgif.network and note your hotspot password from SelfCare.
 2. In the dashboard, open **Expert** (top menu) -> under **Quick Edit** click **DMR GW**.
-3. Find the section **[DMR Network 2]** and:
+3. Click **Full Edit** (not Quick Edit) for DMR GW, find the section **[DMR Network 4]**
+   (named `TGIF_Network`) and:
    - set **Enabled** to `1`,
    - put your TGIF hotspot password in the **Password** field,
    - leave address and port as they are (they are pre-filled; port 62031).
 4. Click **Save**. The editor restarts the gateway for you.
+
+TGIF lives in `[DMR Network 4]` since v1.4: `[DMR Network 2]` belongs to the dashboard's DMR+
+setting, and **Apply Changes** rewrites it — anything you put there gets replaced.
 
 On the radio, TGIF talkgroups are dialed in the 7-digit form: TGIF 3157 -> 4003157.
 
@@ -121,9 +126,9 @@ The Configuration page writes the config files from whatever its form currently 
 ANY **Apply Changes**, it is worth glancing at these three (all in the browser):
 
 1. Configuration -> MMDVMHost section: **Display Type** is still **None**.
-2. Expert -> Quick Edit -> DMR GW: `[DMR Network 2]` still `Enabled=1` (if you use TGIF).
-3. Expert -> Quick Edit -> MMDVMHost **and DMR GW**: all `Callsign` / `Id` fields
-   still show your real values (no `1234567` anywhere).
+2. Expert -> Full Edit -> DMR GW: `[DMR Network 4]` (TGIF) still `Enabled=1` (if you use TGIF).
+3. Configuration page: **DMR Master** is still **DMRGateway** and your Callsign / DMR ID are
+   still real. If the modem is held off, the OLED shows the reason.
 
 If any got reset, just set it back the same way and Save — that is all there is to it.
 
@@ -140,20 +145,13 @@ Fix the display setting (same as section 5, for scripts):
     sudo sync; sudo mount -o remount,ro /
     sudo systemctl restart mmdvmhost hotspot-oled
 
-Replace placeholder identity (same as section 2):
-
-    sudo mount -o remount,rw /
-    sudo sed -i 's/^Id=1234567/Id=YOUR_DMR_ID/' /etc/mmdvmhost /etc/dmrgateway
-    sudo sed -i 's/^Callsign=N0CALL/Callsign=YOUR_CALL/' /etc/mmdvmhost
-    sudo sync; sudo mount -o remount,ro /
-    sudo systemctl restart mmdvmhost dmrgateway
-
 Quick checks:
 
-    systemctl is-active mmdvmhost dmrgateway hotspot-oled              # core services
+    for u in mmdvmhost dmrgateway hotspot-oled; do echo "$u: $(systemctl is-active $u)"; done
     grep -n "^Callsign=\|^Id=" /etc/mmdvmhost /etc/dmrgateway         # identity lines
     grep "^Display=" /etc/mmdvmhost                                    # want: Display=None
     /usr/local/sbin/hotspot-config-guard.sh && echo CONFIGURED         # guard state
+    cat /run/hotspot-guard.reason 2>/dev/null                          # why it is held off
     journalctl -u hotspot-oled -b --no-pager | tail -20                # dashboard log
     grep "Logged into the master" /var/log/pi-star/DMRGateway-*.log    # network logins
 
@@ -165,8 +163,8 @@ Panel present on the I2C bus (hardware sanity):
 
 - Default login: `pi-star` / `raspberry` at http://pi-star.local — change it.
 - The no-transmit guard holds the modem off until Callsign and DMR ID are real. By design.
-- BrandMeister: Configuration -> DMR Master + security box. TGIF: Expert -> DMR GW ->
-  `[DMR Network 2]`. Display: Configuration -> MMDVMHost -> Display Type = None.
+- BrandMeister: Configuration -> DMR Master = **DMRGateway**, BrandMeister Master =
+  BM_3102_United_States + password. TGIF: Expert -> Full Edit -> DMR GW -> `[DMR Network 4]`. Display: Configuration -> MMDVMHost -> Display Type = None.
 - Root filesystem is read-only by default; the Expert editors and this guide's blocks handle
   that for you.
 
