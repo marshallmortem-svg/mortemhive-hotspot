@@ -5,6 +5,8 @@ After=mmdvmhost.service dmrgateway.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# exit 1 = "not configured yet": expected on a fresh unit, not a unit failure
+SuccessExitStatus=1
 ExecStart=/opt/mortemhive/bin/hotspot-config-guard.sh --enforce
 
 [Install]

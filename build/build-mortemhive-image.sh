@@ -4,16 +4,34 @@
 # RUN ON A LINUX HOST (root) with:
 #   /opt/pistar-image-build/mortemhive-kit/                    (this kit)
 #   /opt/pistar-image-build/Pi-Star_RPi_V4.2.3_18-Apr-2025.zip (base)
-# Output: /opt/pistar-image-build/MORTEMHIVE-Hotspot-v1.3.{img,zip,sha256}
+# Output: /opt/pistar-image-build/MORTEMHIVE-Hotspot-v<VERSION>.{img,zip,sha256}
+# The version comes from the kit's VERSION file; the base ZIP must match the
+# digest pinned in build/base-image.sha256.
 # ============================================================================
 set -euo pipefail
-cd /opt/pistar-image-build
-KIT=/opt/pistar-image-build/mortemhive-kit
+BUILD_DIR="${BUILD_DIR:-/opt/pistar-image-build}"
+cd "$BUILD_DIR"
+KIT="${KIT:-$BUILD_DIR/mortemhive-kit}"
+VERSION="$(tr -d '[:space:]' < "$KIT/VERSION")"
+OUT="MORTEMHIVE-Hotspot-v$VERSION"
+BASE_ZIP=Pi-Star_RPi_V4.2.3_18-Apr-2025.zip
 WORK=$PWD/work
 rm -rf "$WORK"; mkdir -p "$WORK"/{boot,root}
 
+echo "== [0/9] verify base ZIP against the pinned sha256 =="
+PIN=$(awk -v f="$BASE_ZIP" '$0 !~ /^#/ && $2==f {print $1}' "$KIT/build/base-image.sha256")
+GOT=$(sha256sum "$BASE_ZIP" | awk '{print $1}')
+if ! [[ "$PIN" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "base ZIP is not pinned yet. Its sha256 is:"
+  echo "  $GOT  $BASE_ZIP"
+  echo "Verify this copy, record that line in build/base-image.sha256, and re-run."
+  exit 3
+fi
+[ "$PIN" = "$GOT" ] || { echo "BASE ZIP CHECKSUM MISMATCH: expected $PIN got $GOT"; exit 3; }
+echo "base ZIP sha256 OK"
+
 echo "== [1/9] unzip base (python3 — hosts may lack unzip) =="
-python3 -m zipfile -e Pi-Star_RPi_V4.2.3_18-Apr-2025.zip "$WORK/"
+python3 -m zipfile -e "$BASE_ZIP" "$WORK/"
 IMG=$(find "$WORK" -maxdepth 1 -name "*.img" | head -1)
 echo "base img: $IMG  ($(stat -c %s "$IMG") bytes)"
 
@@ -67,6 +85,8 @@ if python3 -c "import luma.oled" 2>/dev/null; then
 fi
 systemctl stop hotspot-oled.service 2>/dev/null
 mount -o remount,rw / 2>/dev/null
+# keep the 5.10.103 kernel: never let apt / unattended-upgrades move it
+apt-mark hold raspberrypi-kernel raspberrypi-bootloader >/dev/null 2>&1 || true
 apt-get update -qq
 apt-get install -y libopenjp2-7 python3-pip
 pip3 install --default-timeout 100 luma.oled==3.16.0 luma.core==2.6.0 pillow==11.2.1 smbus2==0.6.1 RPi.GPIO==0.7.0 \
@@ -100,10 +120,9 @@ echo "== [5/9] verify injected files (sha256 manifest) =="
 (cd "$WORK/root" && sha256sum -c "$KIT/build/expected-injected.sha256")
 
 echo "== [6/9] boot-partition readme =="
-cat > "$WORK/boot/MORTEMHIVE-README.txt" <<'NOTE'
-MORTEMHIVE HOTSPOT v1.3 — flash-and-go Pi-Star image
-Pi-Star 4.2.3 / kernel 5.10.103 — predates CVE-2026-31648, the kernel bug
-that makes the current "latest" images lock up under load.
+{ echo "MORTEMHIVE HOTSPOT v$VERSION — flash-and-go Pi-Star image"; cat <<'NOTE'; } > "$WORK/boot/MORTEMHIVE-README.txt"
+Pi-Star 4.2.3 / kernel 5.10.103 — predates CVE-2026-31648 (the kernel is
+held so apt never moves it).
 
 *** READ THIS FIRST ***
 
@@ -158,13 +177,13 @@ bash "$KIT/build/pii-audit.sh" --filename-only --generic-names "$WORK/boot" "$WO
 echo "== [8/9] unmount + repack =="
 sync
 umount "$WORK/root"; umount "$WORK/boot"; losetup -d "$LOOP"; trap - EXIT
-mv "$IMG" MORTEMHIVE-Hotspot-v1.3.img
+mv "$IMG" "$OUT.img"
 rm -rf "$WORK"
 echo "repacking (level 1)..."
-python3 - <<'PY'
+OUT="$OUT" python3 - <<'PY'
 import zipfile, os, time
-name = "MORTEMHIVE-Hotspot-v1.3.img"
-z = "MORTEMHIVE-Hotspot-v1.3.zip"
+name = os.environ["OUT"] + ".img"
+z = os.environ["OUT"] + ".zip"
 t0 = time.time()
 with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as f:
     f.write(name)
@@ -172,7 +191,7 @@ print("zip done in %.0fs: %d bytes" % (time.time() - t0, os.path.getsize(z)))
 PY
 
 echo "== [9/9] hashes =="
-sha256sum MORTEMHIVE-Hotspot-v1.3.img MORTEMHIVE-Hotspot-v1.3.zip > MORTEMHIVE-Hotspot-v1.3.sha256
-cat MORTEMHIVE-Hotspot-v1.3.sha256
-ls -lh MORTEMHIVE-Hotspot-v1.3.img MORTEMHIVE-Hotspot-v1.3.zip
+sha256sum "$OUT.img" "$OUT.zip" > "$OUT.sha256"
+cat "$OUT.sha256"
+ls -lh "$OUT.img" "$OUT.zip"
 echo "BUILD DONE"

@@ -101,6 +101,7 @@ REMOTE
 step "5/8 dependencies (needs internet; slow on a Zero — a few minutes)"
 # bullseye-backports is gone from the Debian mirrors (404) and fails apt-get update
 "${SSH[@]}" 'sudo sed -i -E "/^[[:space:]]*deb.*bullseye-backports/s/^/# disabled by MortemHive (EOL): /" /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null || true'
+"${SSH[@]}" 'sudo apt-mark hold raspberrypi-kernel raspberrypi-bootloader >/dev/null'
 "${SSH[@]}" 'sudo apt-get update -qq && sudo apt-get install -y libopenjp2-7 python3-pip'
 PKGS='luma.oled==3.16.0 luma.core==2.6.0 pillow==11.2.1 smbus2==0.6.1 RPi.GPIO==0.7.0'
 "${SSH[@]}" "sudo pip3 install --default-timeout 100 $PKGS" \
