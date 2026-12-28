@@ -1,7 +1,6 @@
 [Unit]
 Description=MortemHive no-transmit guard (boot-time enforce + check)
 After=mmdvmhost.service dmrgateway.service
-Wants=mmdvmhost.service
 
 [Service]
 Type=oneshot
