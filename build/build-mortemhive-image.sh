@@ -52,6 +52,11 @@ install -m 644 "$KIT/image/systemd/hotspot-oled.service"         "$WORK/root/etc
 install -D -m 755 "$KIT/image/scripts/hotspot-config-guard.sh" "$WORK/root/opt/mortemhive/bin/hotspot-config-guard.sh"
 install -m 644 "$KIT/image/systemd/hotspot-config-guard.service" "$WORK/root/etc/systemd/system/hotspot-config-guard.service"
 install -D -m 755 "$KIT/image/scripts/hotspot-display-assert.sh" "$WORK/root/opt/mortemhive/bin/hotspot-display-assert.sh"
+# settings seed (v1.4): applier + export helper; the seed FILE itself never ships
+install -D -m 755 "$KIT/image/scripts/mortemhive-settings.sh"        "$WORK/root/opt/mortemhive/bin/mortemhive-settings.sh"
+install -D -m 755 "$KIT/image/scripts/mortemhive-settings-apply.py"  "$WORK/root/opt/mortemhive/bin/mortemhive-settings-apply.py"
+install -D -m 755 "$KIT/image/scripts/mortemhive-settings-export.sh" "$WORK/root/opt/mortemhive/bin/mortemhive-settings-export.sh"
+install -m 644 "$KIT/image/systemd/mortemhive-settings.service"     "$WORK/root/etc/systemd/system/mortemhive-settings.service"
 mkdir -p "$WORK/root/etc/systemd/system.conf.d" "$WORK/root/etc/sysctl.d"
 install -m 644 "$KIT/image/systemd/watchdog.conf"                "$WORK/root/etc/systemd/system.conf.d/watchdog.conf"
 install -m 644 "$KIT/image/systemd/99-wedge-autoreap.conf"       "$WORK/root/etc/sysctl.d/99-wedge-autoreap.conf"
@@ -64,6 +69,7 @@ install -m 644 "$KIT/image/systemd/dmrgateway-guard.conf"        "$WORK/root/etc
 echo "== [4/9] enable services + first-boot finisher =="
 mkdir -p "$WORK/root/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/hotspot-oled.service "$WORK/root/etc/systemd/system/multi-user.target.wants/hotspot-oled.service"
+ln -sf /etc/systemd/system/mortemhive-settings.service "$WORK/root/etc/systemd/system/multi-user.target.wants/mortemhive-settings.service"
 ln -sf /etc/systemd/system/hotspot-config-guard.service "$WORK/root/etc/systemd/system/multi-user.target.wants/hotspot-config-guard.service"
 
 mkdir -p "$WORK/root/opt/mortemhive/bin"
@@ -141,6 +147,11 @@ browser at http://pi-star.local (default login pi-star / raspberry - change it).
    A dark screen during that window is expected - it retries on every boot until it
    succeeds. Patience, not panic.
 
+KEEP YOUR SETTINGS ACROSS RE-FLASHES: drop a mortemhive-settings.conf here
+(callsign, DMR ID, Wi-Fi, BrandMeister/TGIF + dashboard passwords). It is applied
+on first boot, then deleted. Make one from a working unit with
+  sudo /opt/mortemhive/bin/mortemhive-settings-export.sh   (see README.md)
+
 What you get: custom OLED dashboard (status / wifi / system / mascot screens, TX strip,
 liveness comet), self-healing display setup (the custom dashboard ALWAYS wins over
 MMDVMHost's stock screens), hardware watchdog + freeze-reaper shields, DMRGateway ready for
@@ -156,6 +167,10 @@ FILES=(
   "$WORK/root/opt/mortemhive/bin/hotspot-display-assert.sh"
   "$WORK/root/etc/systemd/system/hotspot-oled.service" "$WORK/root/etc/systemd/system/hotspot-finish-setup.service"
   "$WORK/root/etc/systemd/system/hotspot-config-guard.service"
+  "$WORK/root/opt/mortemhive/bin/mortemhive-settings.sh"
+  "$WORK/root/opt/mortemhive/bin/mortemhive-settings-apply.py"
+  "$WORK/root/opt/mortemhive/bin/mortemhive-settings-export.sh"
+  "$WORK/root/etc/systemd/system/mortemhive-settings.service"
   "$WORK/root/etc/systemd/system/mmdvmhost.service.d/10-mortemhive-guard.conf"
   "$WORK/root/etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf"
   "$WORK/root/etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf"
@@ -165,6 +180,10 @@ FILES=(
 # content-scan exactly the files this kit installs (stock upstream files have
 # public author credits that would false-positive); then sweep the WHOLE card
 # for personal-looking file NAMES.
+# A settings seed holds secrets and must never ship in the image.
+for seed in "$WORK/boot/mortemhive-settings.conf" "$WORK/boot/firmware/mortemhive-settings.conf"; do
+  [ -e "$seed" ] && { echo "PII AUDIT FAILED: settings seed present in the image: $seed"; exit 1; }
+done
 # v1.4: also content-scan every top-level text file on the FAT boot partition
 # (where a user would drop wpa_supplicant.conf / mortemhive-settings.conf —
 # neither may ever ship), and check callsign-shaped NAMES in the boot

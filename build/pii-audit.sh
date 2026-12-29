@@ -64,9 +64,10 @@ GENERIC_CI='psk=[^ "]{8,}|psk="[^"]+"|ssid="[^"]+"|^[[:space:]]*Id=[0-9]{7,9}[[:
 # then 1–4 letters (US, UK 2E0-style, VK, DL, EA, JA ... prefixes).
 # Case-SENSITIVE so lower-case tech tokens and hex do not false-positive.
 GENERIC_CS='\b([A-Z]{1,2}|[0-9][A-Z]|[A-Z][0-9])[0-9][A-Z]{1,4}\b'
-ALLOW_FRAG='^(N0CALL|M1ABC|G4KLX|MW0MWZ|CA6JAU|DB9MAT|DF2ET|I2C|P2P|MD5SUMS|SHA256SUMS)$'
-# documented placeholder VALUES (not secrets) that may appear in a clean kit
-ALLOW_VAL='([Pp]assword["]?[=:] *["]?(CHANGE_ME|PASSWORD|none|NONE|YOUR_[A-Z_]+|EXAMPLE[A-Z0-9_]*|raspberry)["]? *$)|(psk=["]?(YOUR_[A-Z_]+|EXAMPLE[A-Z0-9_]*)["]? *$)|(ssid="(YourWiFi|EXAMPLE[A-Za-z0-9_]*)")|(Id=1234567[[:space:]]*$)'
+ALLOW_FRAG='^(N0CALL|N0TST|M1ABC|G4KLX|MW0MWZ|CA6JAU|DB9MAT|DF2ET|I2C|P2P|MD5SUMS|SHA256SUMS)$'
+# documented placeholder VALUES (not secrets) that may appear in a clean kit;
+# N0TST is the test-fixture callsign; (ssid|psk)="%s" are format strings
+ALLOW_VAL='([Pp]assword["]?[=:] *["]?(CHANGE_ME|PASSWORD|none|NONE|YOUR_[A-Z_]+|EXAMPLE[A-Z0-9_]*|raspberry|[.][.][.])["]? *$)|(psk=["]?(YOUR_[A-Z_]+|EXAMPLE[A-Z0-9_]*)["]? *$)|(ssid="(YourWiFi|EXAMPLE[A-Za-z0-9_]*)")|(Id=1234567[[:space:]]*$)|((ssid|psk)="%s")'
 
 # input: path:line:content  -> drop allowed lines
 clean_filter() {

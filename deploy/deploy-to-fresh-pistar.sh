@@ -44,6 +44,8 @@ FILES=(
   image/systemd/watchdog.conf image/systemd/99-wedge-autoreap.conf
   image/systemd/mmdvmhost-guard.conf image/systemd/dmrgateway-guard.conf
   image/systemd/mmdvmhost-oled-repaint.conf
+  image/scripts/mortemhive-settings.sh image/scripts/mortemhive-settings-apply.py
+  image/scripts/mortemhive-settings-export.sh image/systemd/mortemhive-settings.service
 )
 "${SSH[@]}" 'rm -rf /tmp/mortemhive && mkdir -p /tmp/mortemhive'
 for f in "${FILES[@]}"; do "${SCP[@]}" "$KIT/$f" "$H:/tmp/mortemhive/"; done
@@ -76,7 +78,8 @@ else
 fi
 chmod 600 "$w"
 install -d -m 755 "$BIN"
-for s in hotspot-oled-dash.py hotspot-config-guard.sh hotspot-display-assert.sh; do
+for s in hotspot-oled-dash.py hotspot-config-guard.sh hotspot-display-assert.sh \
+         mortemhive-settings.sh mortemhive-settings-apply.py mortemhive-settings-export.sh; do
   install -m 755 "$T/$s" "$BIN/$s"
 done
 # v1.3 and older put these into /usr/local/sbin, which is Pi-Star's own git
@@ -84,7 +87,7 @@ done
 for s in hotspot-oled-dash.py hotspot-config-guard.sh hotspot-display-assert.sh hotspot-finish-setup.sh hotspot-netwatch.sh; do
   rm -f "/usr/local/sbin/$s"
 done
-install -m 644 "$T/hotspot-oled.service" "$T/hotspot-config-guard.service" /etc/systemd/system/
+install -m 644 "$T/hotspot-oled.service" "$T/hotspot-config-guard.service" "$T/mortemhive-settings.service" /etc/systemd/system/
 install -d /etc/systemd/system.conf.d /etc/sysctl.d \
   /etc/systemd/system/mmdvmhost.service.d /etc/systemd/system/dmrgateway.service.d
 install -m 644 "$T/watchdog.conf" /etc/systemd/system.conf.d/watchdog.conf
@@ -93,7 +96,7 @@ install -m 644 "$T/mmdvmhost-guard.conf" /etc/systemd/system/mmdvmhost.service.d
 install -m 644 "$T/mmdvmhost-oled-repaint.conf" /etc/systemd/system/mmdvmhost.service.d/20-mortemhive-oled.conf
 install -m 644 "$T/dmrgateway-guard.conf" /etc/systemd/system/dmrgateway.service.d/10-mortemhive-guard.conf
 systemctl daemon-reload
-systemctl enable hotspot-oled.service hotspot-config-guard.service
+systemctl enable hotspot-oled.service hotspot-config-guard.service mortemhive-settings.service
 rm -rf "$T"
 echo "install stage ok"
 REMOTE

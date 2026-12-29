@@ -56,13 +56,70 @@ shasum -a 256 MORTEMHIVE-Hotspot-v1.3.zip    # compare against the release's .sh
 - APRS gateway ships **disabled** — enable it in the dashboard if you want it.
 - The dashboard shows `N0CALL` until you set your callsign — that's the point.
 
+## Keep your settings across updates
+
+Re-flashing (for example to move to a new MortemHive release) normally means retyping your
+callsign, DMR ID, Wi-Fi passwords, BrandMeister/TGIF passwords and dashboard password. Instead,
+drop a **`mortemhive-settings.conf`** on the boot volume (the FAT partition your computer shows
+after flashing) before the first boot. It is applied on first boot, before the modem starts,
+and then **deleted** from the card (it holds secrets).
+
+```ini
+[station]
+# your callsign and 7-digit DMR ID
+callsign=N0CALL
+dmr_id=1234567
+# new password for the pi-star login
+dashboard_password=...
+[dmr]
+# BrandMeister Hotspot Security
+brandmeister_password=...
+# TGIF hotspot password (TGIF stays switched off until you enable it)
+tgif_password=...
+[wifi]
+country=US
+[wifi1]
+ssid=...
+psk=...
+priority=100
+# repeat [wifiN] for more networks
+[wifi2]
+ssid=...
+psk=...
+priority=50
+```
+
+Comments go on their own line (`# ...`); a `#` after a value is part of the value. Every key is optional. Unknown keys are ignored with a warning. Wi-Fi networks in the file
+replace those on the card. Secrets are never logged, only what was applied.
+If the file has a mistake, nothing is applied, the file stays on the card, and the OLED shows
+`SEED ERR L<line>`. Details: `journalctl -u mortemhive-settings -b`.
+
+Make the file from a working hotspot before you re-flash it (you are asked for a new dashboard
+password; the old one only exists as a hash and is never exported):
+
+```bash
+ssh pi-star@pi-star.local
+sudo /opt/mortemhive/bin/mortemhive-settings-export.sh     # writes /boot/mortemhive-settings.conf
+```
+
+Or from a card in your computer's reader (rootfs mounted at `/mnt/root`, boot at `/mnt/boot`):
+
+```bash
+sudo image/scripts/mortemhive-settings-export.sh --root /mnt/root --out /mnt/boot/mortemhive-settings.conf
+```
+
+Keep a copy somewhere private (never in git). After flashing the new image, copy it onto the
+boot volume and power up.
+
 ## Build your own / restore onto a fresh Pi-Star
 
 - `build/` — full reproducible build pipeline (`build-mortemhive-image.sh`, requires a
   Linux host with loop devices; base zip from pistar.uk, matches this image)
 - `deploy/` — `deploy-to-fresh-pistar.sh <ip>` installs the dashboard + shields onto a
-  freshly flashed stock Pi-Star, no re-imaging needed. (Existing WiFi configs are
-  backed up, never clobbered.)
+  freshly flashed stock Pi-Star, no re-imaging needed. Safe to re-run: existing WiFi
+  networks and configured radio configs are kept (`FRESH=1` replaces the radio configs
+  after a one-time `.pre-mortemhive` backup).
+- `tests/run-tests.sh` — local fixtures for the guard, display assert and settings seed
 - `extras/wifi-resilience/` — optional network watchdog + WiFi power-save fix for
   units living on flaky 2.4 GHz WiFi
 
