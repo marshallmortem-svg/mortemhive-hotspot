@@ -65,6 +65,8 @@ line shows "NET✓" once things are up.
    (named `TGIF_Network`) and:
    - set **Enabled** to `1`,
    - put your TGIF hotspot password in the **Password** field,
+   - set **Id** to your own DMR ID (the shipped placeholder `1234567` makes the
+     no-transmit guard refuse the gateway, and the OLED names the network),
    - leave address and port as they are (they are pre-filled; port 62031).
 4. Click **Save**. The editor restarts the gateway for you.
 

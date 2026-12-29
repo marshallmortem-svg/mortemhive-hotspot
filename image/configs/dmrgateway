@@ -89,13 +89,17 @@ Debug=0
 TGRewrite0=2,11,2,11,1
 
 # TGIF — moved from Network 2 in v1.4 (Network 2 is the dashboard's DMR+ slot).
-# Ships DISABLED. Enable + set Password via Expert -> Full Edit -> DMR GW.
+# Ships DISABLED. Enable + set Password + your DMR ID (Id) via Expert -> Full Edit -> DMR GW.
+# The Id placeholder is deliberate: an enabled network still on 1234567 is refused by the
+# no-transmit guard, and DMRGateway logs in as ID 0 when a network has no Id and [General]
+# has none either.
 [DMR Network 4]
 Enabled=0
 Name=TGIF_Network
 Address=tgif.network
 Port=62031
 Password=
+Id=1234567
 Location=0
 Debug=0
 PCRewrite1=1,4009990,1,9990,1
