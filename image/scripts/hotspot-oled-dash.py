@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 # hotspot-oled-dash.py — MortemHive Hotspot: live dashboard for the MMDVM hat OLED.
+# v1.8 (MortemHive v1.5): rendering redesign. Embedded 1-bit bitmap fonts as code
+#   tables (5x7 body, 7x12 condensed display, 3x5 micro labels, 9x20 clock digits;
+#   DejaVu only as per-glyph fallback), 8-px baseline grid with 2-px margins,
+#   header no longer inverted (inversion = alerts only), NET✗/UV! as inverted
+#   footer chips, Wi-Fi signal bars, 3-column vitals. Log parsing, guard
+#   reasons, undervoltage, settings and systemd behaviour unchanged.
+#   Previews: tools/render-previews.py.
 # v1.7 (MortemHive v1.4): identity + FREQ refresh when /etc/mmdvmhost changes
 #   (Apply Changes no longer needs a reboot to clear 'SET CALLSIGN + ID');
 #   FREQ from [Info] RXFrequency; private calls (e.g. Parrot 9990) shown;
@@ -18,9 +25,9 @@
 # v1.4 (MortemHive community edition): callsign + DMR ID are read from /etc/mmdvmhost
 #   at startup (configure via the Pi-Star dashboard); splash shows your callsign;
 #   greeting genericized. No personal data baked in.
-# v1.2 (Nyx, 2026-10-05): idle carousel (status -> wifi -> vitals -> nyx),
+# v1.2 (2026-10-05): idle carousel (status -> wifi -> vitals),
 #   TGNAMES (TG names in activity line), TX inverted highlight when transmitting,
-#   Wi-Fi dBm + SSID, chibi-Nyx mascot (wave on splash, idle on the NYX screen).
+#   Wi-Fi dBm + SSID.
 # v1.3.1: header badge auto-shrinks (2NET✓ -> 2N✓ -> ✓) so it can never
 #   collide with the callsign.
 # v1.3: liveness comet — 2 dots rotating in the top-right corner, advancing every
@@ -30,7 +37,7 @@
 # v1.2.1: fix RE_VOICE group indices (IndexError froze the panel on the first voice
 #   header); parse log timestamps as UTC (negative age kept it stuck 'live');
 #   numeric DMR IDs now resolve to callsigns via DMRIds.dat (TSV, cached).
-# v1.1 (Nyx, 2026-10-02): select newest MMDVM/DMRGateway log by mtime (UTC naming).
+# v1.1 (2026-10-02): select newest MMDVM/DMRGateway log by mtime (UTC naming).
 # Deployed as /opt/mortemhive/bin/hotspot-oled-dash.py, systemd unit hotspot-oled.service.
 # Panel class from /etc/mmdvmhost [OLED] Type (3 = SSD1306, 6 = SH1106).
 import configparser
@@ -126,30 +133,229 @@ RE_TS = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
 TX_CAP = 180  # s; MMDVMHost's default timeout — a strip never sticks longer
 RE_BER = re.compile(r"BER: ([\d.]+)%(?:, RSSI: (-?\d+))?")
 
-# chibi-Nyx sprites (1 = lit pixel). Wave = splash hello, idle = NYX screen.
-PET_WAVE = ['..........#............##...................', '.........##.............##..................', '........##..............###.................', '.......###....######....###.................', '.......###..###########.###.................', '.......####################.................', '.......####################.................', '.......#####################................', '....#.#######################...............', '....##########################..............', '.....#########################..............', '....###########################.............', '....##########################..............', '...##########.#####..#########.###..........', '....#########.#####.#############.#.........', '....#######..#.######..########.####........', '.#############.###.####.#####.#...##.......#', '.#....##########...#########.#.#...#.......#', '..#.######.###.....#.#.#######....#.........', '...#..####.###.....###.#########.#..........', '...##.#####.##......##.###########..........', '...#######.............###########..........', '#.#########....#.#.....##########.........#.', '#############........############.........##', '.###############################............', '..##############..##############............', '.################################..........#', '.###############################...........#', '..#.############################............', '.....##########..############...............', '....###########..############...............', '.......########...#########.##..............', '.......########....######.#.................', '......##########....#####...................', '.......##################...................', '.......##################...................', '.......##################...................', '.........################...................', '.......###.############.....................', '...........#......#...#.....................', '...........#...#..#...#.....................', '...........#####..#####.....................', '...........#####..######....................', '...........#####..######....................', '..........######..######....................', '..........######..#######...................', '..........######..#######...................', '..........######..#######...................']
-PET_IDLE = ['.........#..............#.........', '........##..............##........', '.......###..............###.......', '.......###...########...###.......', '......####.############.####......', '......######################......', '.......#####################......', '......#######################.....', '...##########################.....', '....##########################....', '....###########################...', '...############################...', '...#################.#########....', '...##########.#####..##########...', '...############################...', '...#######...#.###......#######...', '.#############.###.############.#.', '.#....##########...###.#####......', '..#..#####.###.....###.######..#..', '...#..####.###.....###..####..#...', '...########.##......##.########...', '..########.............#########..', '###########....###.....###########', '#############.......#############.', '..##############################..', '.###############.################.', '.################################.', '.################################.', '..#..########################.....', '.....##########..############.....', '....###########...############....', '.......########....########.......', '.......########....########.......', '......###########...########......', '.......####################.......', '.......####################.......', '.......####################.......', '.........################.#.......', '........##.############.##........', '...........#...#..................', '...........#...#..#...#...........', '...........#####..#####...........', '..........######.######...........', '...........#####.######...........', '..........######.#######..........', '..........######.#######..........', '..........######.#######..........', '..........######..######..........']
+# ---------------------------------------------------------------------------
+# Pixel type system (v1.8). Every glyph below is authored on the pixel grid,
+# so text is crisp on a 1-bit panel (TrueType thresholded to "1" mode turns
+# mushy at 10-13 px). Rows run top -> bottom; '#' = lit. Row 0 is the cap
+# line; the baseline is row cap-1; extra rows are descenders. Widths vary
+# (proportional letters) but digits are tabular within each face.
+# DejaVu is only a per-glyph fallback for characters not in a table
+# (e.g. an SSID with accents) — it is never the primary face.
+# ---------------------------------------------------------------------------
 
-try:
-    F_HEAD = ImageFont.truetype(os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf"), 13)
-    F_BODY = ImageFont.truetype(os.path.join(FONT_DIR, "DejaVuSansMono-Bold.ttf"), 12)
-    F_SMALL = ImageFont.truetype(os.path.join(FONT_DIR, "DejaVuSans.ttf"), 10)
-    F_BIG = ImageFont.truetype(os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf"), 21)
-    F_TITLE = ImageFont.truetype(os.path.join(FONT_DIR, "DejaVuSans-Bold.ttf"), 18)
-except Exception:
-    F_HEAD = F_BODY = F_SMALL = F_BIG = F_TITLE = ImageFont.load_default()
+FONT_BODY = {  # 5x7 body face; rows top->bottom, row 6 = baseline, rows 7-8 = descenders
+    ' ': '...|...|...|...|...|...|...',
+    'A': '.###.|#...#|#...#|#####|#...#|#...#|#...#',
+    'B': '####.|#...#|#...#|####.|#...#|#...#|####.',
+    'C': '.###.|#...#|#....|#....|#....|#...#|.###.',
+    'D': '####.|#...#|#...#|#...#|#...#|#...#|####.',
+    'E': '#####|#....|#....|####.|#....|#....|#####',
+    'F': '#####|#....|#....|####.|#....|#....|#....',
+    'G': '.###.|#...#|#....|#.###|#...#|#...#|.####',
+    'H': '#...#|#...#|#...#|#####|#...#|#...#|#...#',
+    'I': '###|.#.|.#.|.#.|.#.|.#.|###',
+    'J': '....#|....#|....#|....#|....#|#...#|.###.',
+    'K': '#...#|#..#.|#.#..|##...|#.#..|#..#.|#...#',
+    'L': '#....|#....|#....|#....|#....|#....|#####',
+    'M': '#...#|##.##|#.#.#|#.#.#|#...#|#...#|#...#',
+    'N': '#...#|#...#|##..#|#.#.#|#..##|#...#|#...#',
+    'O': '.###.|#...#|#...#|#...#|#...#|#...#|.###.',
+    'P': '####.|#...#|#...#|####.|#....|#....|#....',
+    'Q': '.###.|#...#|#...#|#...#|#.#.#|#..#.|.##.#',
+    'R': '####.|#...#|#...#|####.|#.#..|#..#.|#...#',
+    'S': '.####|#....|#....|.###.|....#|....#|####.',
+    'T': '#####|..#..|..#..|..#..|..#..|..#..|..#..',
+    'U': '#...#|#...#|#...#|#...#|#...#|#...#|.###.',
+    'V': '#...#|#...#|#...#|#...#|#...#|.#.#.|..#..',
+    'W': '#...#|#...#|#...#|#.#.#|#.#.#|#.#.#|.#.#.',
+    'X': '#...#|#...#|.#.#.|..#..|.#.#.|#...#|#...#',
+    'Y': '#...#|#...#|.#.#.|..#..|..#..|..#..|..#..',
+    'Z': '#####|....#|...#.|..#..|.#...|#....|#####',
+    '0': '.###.|#...#|#..##|#.#.#|##..#|#...#|.###.',
+    '1': '..#..|.##..|..#..|..#..|..#..|..#..|.###.',
+    '2': '.###.|#...#|....#|...#.|..#..|.#...|#####',
+    '3': '#####|...#.|..#..|...#.|....#|#...#|.###.',
+    '4': '...#.|..##.|.#.#.|#..#.|#####|...#.|...#.',
+    '5': '#####|#....|####.|....#|....#|#...#|.###.',
+    '6': '..##.|.#...|#....|####.|#...#|#...#|.###.',
+    '7': '#####|....#|...#.|..#..|.#...|.#...|.#...',
+    '8': '.###.|#...#|#...#|.###.|#...#|#...#|.###.',
+    '9': '.###.|#...#|#...#|.####|....#|...#.|.##..',
+    'a': '.....|.....|.###.|....#|.####|#...#|.####',
+    'b': '#....|#....|#.##.|##..#|#...#|#...#|####.',
+    'c': '.....|.....|.###.|#....|#....|#...#|.###.',
+    'd': '....#|....#|.##.#|#..##|#...#|#...#|.####',
+    'e': '.....|.....|.###.|#...#|#####|#....|.###.',
+    'f': '..##|.#..|.#..|####|.#..|.#..|.#..',
+    'g': '.....|.....|.####|#...#|#...#|#...#|.####|....#|.###.',
+    'h': '#....|#....|#.##.|##..#|#...#|#...#|#...#',
+    'i': '.#.|...|##.|.#.|.#.|.#.|###',
+    'j': '...#|....|..##|...#|...#|...#|...#|#..#|.##.',
+    'k': '#...|#...|#..#|#.#.|##..|#.#.|#..#',
+    'l': '##.|.#.|.#.|.#.|.#.|.#.|###',
+    'm': '.....|.....|##.#.|#.#.#|#.#.#|#.#.#|#.#.#',
+    'n': '.....|.....|#.##.|##..#|#...#|#...#|#...#',
+    'o': '.....|.....|.###.|#...#|#...#|#...#|.###.',
+    'p': '.....|.....|####.|#...#|#...#|#...#|####.|#....|#....',
+    'q': '.....|.....|.####|#...#|#...#|#...#|.####|....#|....#',
+    'r': '.....|.....|#.##.|##..#|#....|#....|#....',
+    's': '.....|.....|.####|#....|.###.|....#|####.',
+    't': '.#..|.#..|####|.#..|.#..|.#.#|..#.',
+    'u': '.....|.....|#...#|#...#|#...#|#..##|.##.#',
+    'v': '.....|.....|#...#|#...#|#...#|.#.#.|..#..',
+    'w': '.....|.....|#...#|#...#|#.#.#|#.#.#|.#.#.',
+    'x': '.....|.....|#...#|.#.#.|..#..|.#.#.|#...#',
+    'y': '.....|.....|#...#|#...#|#...#|#...#|.####|....#|.###.',
+    'z': '.....|.....|#####|...#.|..#..|.#...|#####',
+    '.': '..|..|..|..|..|##|##',
+    ',': '..|..|..|..|..|.#|.#|#.',
+    ':': '..|..|##|##|..|##|##',
+    ';': '..|..|.#|.#|..|.#|.#|#.',
+    '!': '#|#|#|#|#|.|#',
+    '?': '.###.|#...#|....#|...#.|..#..|.....|..#..',
+    "'": '#|#|.|.|.|.|.',
+    '"': '#.#|#.#|...|...|...|...|...',
+    '`': '#.|.#|..|..|..|..|..',
+    '-': '....|....|....|####|....|....|....',
+    '_': '.....|.....|.....|.....|.....|.....|#####',
+    '+': '.....|..#..|..#..|#####|..#..|..#..|.....',
+    '=': '.....|.....|#####|.....|#####|.....|.....',
+    '*': '.....|..#..|#.#.#|.###.|#.#.#|..#..|.....',
+    '/': '....#|....#|...#.|..#..|.#...|#....|#....',
+    '\\': '#....|#....|.#...|..#..|...#.|....#|....#',
+    '|': '#|#|#|#|#|#|#',
+    '(': '..#|.#.|#..|#..|#..|.#.|..#',
+    ')': '#..|.#.|..#|..#|..#|.#.|#..',
+    '[': '##|#.|#.|#.|#.|#.|##',
+    ']': '##|.#|.#|.#|.#|.#|##',
+    '{': '..#|.#.|.#.|#..|.#.|.#.|..#',
+    '}': '#..|.#.|.#.|..#|.#.|.#.|#..',
+    '<': '...#|..#.|.#..|#...|.#..|..#.|...#',
+    '>': '#...|.#..|..#.|...#|..#.|.#..|#...',
+    '#': '.#.#.|.#.#.|#####|.#.#.|#####|.#.#.|.#.#.',
+    '%': '##..#|##..#|...#.|..#..|.#...|#..##|#..##',
+    '&': '.##..|#..#.|#.#..|.#...|#.#.#|#..#.|.##.#',
+    '@': '.###.|#...#|#.###|#.#.#|#.###|#....|.###.',
+    '$': '..#..|.####|#.#..|.###.|..#.#|####.|..#..',
+    '^': '..#..|.#.#.|#...#|.....|.....|.....|.....',
+    '~': '.....|.....|.#...|#.#.#|...#.|.....|.....',
+    "\u2192": '.....|..#..|...#.|#####|...#.|..#..|.....',
+    "\u2713": '.....|....#|...##|#.##.|###..|.#...|.....',
+    "\u2717": '.....|##.##|.###.|..#..|.###.|##.##|.....',
+    "\u25cf": '.....|.###.|#####|#####|#####|.###.|.....',
+    "\u2665": '.....|##.##|#####|#####|.###.|..#..|.....',
+    "\u2026": '.....|.....|.....|.....|.....|.....|#.#.#',
+    "\u00b0": '.#.|#.#|.#.|...|...|...|...',
+    "\u00b7": '..|..|..|##|##|..|..',
+}
 
+FONT_MICRO = {  # 3x5 uppercase micro-labels (M/N/W widened)
+    ' ': '..|..|..|..|..',
+    'A': '.#.|#.#|###|#.#|#.#',
+    'B': '##.|#.#|##.|#.#|##.',
+    'C': '.##|#..|#..|#..|.##',
+    'D': '##.|#.#|#.#|#.#|##.',
+    'E': '###|#..|##.|#..|###',
+    'F': '###|#..|##.|#..|#..',
+    'G': '.##|#..|#.#|#.#|.##',
+    'H': '#.#|#.#|###|#.#|#.#',
+    'I': '###|.#.|.#.|.#.|###',
+    'J': '..#|..#|..#|#.#|.#.',
+    'K': '#.#|#.#|##.|#.#|#.#',
+    'L': '#..|#..|#..|#..|###',
+    'M': '#...#|##.##|#.#.#|#...#|#...#',
+    'N': '#..#|##.#|#.##|#..#|#..#',
+    'O': '.#.|#.#|#.#|#.#|.#.',
+    'P': '##.|#.#|##.|#..|#..',
+    'Q': '.#.|#.#|#.#|##.|.##',
+    'R': '##.|#.#|##.|#.#|#.#',
+    'S': '.##|#..|.#.|..#|##.',
+    'T': '###|.#.|.#.|.#.|.#.',
+    'U': '#.#|#.#|#.#|#.#|###',
+    'V': '#.#|#.#|#.#|#.#|.#.',
+    'W': '#...#|#...#|#.#.#|##.##|#...#',
+    'X': '#.#|#.#|.#.|#.#|#.#',
+    'Y': '#.#|#.#|.#.|.#.|.#.',
+    'Z': '###|..#|.#.|#..|###',
+    '0': '###|#.#|#.#|#.#|###',
+    '1': '.#.|##.|.#.|.#.|###',
+    '2': '##.|..#|.#.|#..|###',
+    '3': '##.|..#|.#.|..#|##.',
+    '4': '#.#|#.#|###|..#|..#',
+    '5': '###|#..|##.|..#|##.',
+    '6': '.##|#..|###|#.#|###',
+    '7': '###|..#|.#.|.#.|.#.',
+    '8': '###|#.#|###|#.#|###',
+    '9': '###|#.#|###|..#|##.',
+    '.': '.|.|.|.|#',
+    ':': '.|#|.|#|.',
+    '-': '...|...|###|...|...',
+    '/': '..#|..#|.#.|#..|#..',
+    '%': '#.#|..#|.#.|#..|#.#',
+    '+': '...|.#.|###|.#.|...',
+    '!': '#|#|#|.|#',
+    "\u00b0": '###|#.#|###|...|...',
+    "'": '#|#|.|.|.',
+}
 
-def rows_to_image(rows):
-    w = max(len(r) for r in rows)
-    img = Image.new("1", (w, len(rows)), 0)
-    px = img.load()
-    for y, row in enumerate(rows):
-        for x, ch in enumerate(row):
-            if ch == "#":
-                px[x, y] = 1
-    return img
+FONT_DISPLAY = {  # 7x12 condensed display cut: 2-px stems, slashed zero
+    ' ': '....|....|....|....|....|....|....|....|....|....|....|....',
+    'A': '.#####.|#######|##...##|##...##|##...##|##...##|#######|#######|##...##|##...##|##...##|##...##',
+    'B': '######.|#######|##...##|##...##|##...##|######.|######.|##...##|##...##|##...##|#######|######.',
+    'C': '.#####.|#######|##...##|##.....|##.....|##.....|##.....|##.....|##.....|##...##|#######|.#####.',
+    'D': '######.|#######|##...##|##...##|##...##|##...##|##...##|##...##|##...##|##...##|#######|######.',
+    'E': '#######|#######|##.....|##.....|##.....|######.|######.|##.....|##.....|##.....|#######|#######',
+    'F': '#######|#######|##.....|##.....|##.....|######.|######.|##.....|##.....|##.....|##.....|##.....',
+    'G': '.#####.|#######|##...##|##.....|##.....|##.####|##.####|##...##|##...##|##...##|#######|.#####.',
+    'H': '##...##|##...##|##...##|##...##|##...##|#######|#######|##...##|##...##|##...##|##...##|##...##',
+    'I': '##|##|##|##|##|##|##|##|##|##|##|##',
+    'J': '.....##|.....##|.....##|.....##|.....##|.....##|.....##|.....##|.....##|##...##|#######|.#####.',
+    'K': '##...##|##...##|##..##.|##..##.|##.##..|####...|####...|##.##..|##..##.|##..##.|##...##|##...##',
+    'L': '##.....|##.....|##.....|##.....|##.....|##.....|##.....|##.....|##.....|##.....|#######|#######',
+    'M': '##...##|###.###|#######|##.#.##|##.#.##|##...##|##...##|##...##|##...##|##...##|##...##|##...##',
+    'N': '##...##|###..##|###..##|####.##|##.#.##|##.#.##|##.#.##|##.#.##|##.####|##..###|##..###|##...##',
+    'O': '.#####.|#######|##...##|##...##|##...##|##...##|##...##|##...##|##...##|##...##|#######|.#####.',
+    'P': '######.|#######|##...##|##...##|##...##|#######|######.|##.....|##.....|##.....|##.....|##.....',
+    'Q': '.#####.|#######|##...##|##...##|##...##|##...##|##...##|##...##|##.#.##|##..###|#######|.###.##',
+    'R': '######.|#######|##...##|##...##|##...##|#######|######.|##..##.|##..##.|##...##|##...##|##...##',
+    'S': '.#####.|#######|##...##|##.....|##.....|######.|.######|.....##|.....##|##...##|#######|.#####.',
+    'T': '######|######|..##..|..##..|..##..|..##..|..##..|..##..|..##..|..##..|..##..|..##..',
+    'U': '##...##|##...##|##...##|##...##|##...##|##...##|##...##|##...##|##...##|##...##|#######|.#####.',
+    'V': '##...##|##...##|##...##|##...##|##...##|##...##|##...##|.##.##.|.##.##.|.##.##.|..###..|..###..',
+    'W': '##...##|##...##|##...##|##...##|##...##|##...##|##...##|##.#.##|##.#.##|#######|###.###|##...##',
+    'X': '##...##|##...##|.##.##.|.##.##.|..###..|..###..|..###..|..###..|.##.##.|.##.##.|##...##|##...##',
+    'Y': '##...##|##...##|##...##|.##.##.|.##.##.|..###..|..###..|..###..|..###..|..###..|..###..|..###..',
+    'Z': '#######|#######|.....##|....##.|....##.|...##..|..##...|.##....|.##....|##.....|#######|#######',
+    '0': '.#####.|#######|##...##|##..###|##..###|##.#.##|##.#.##|###..##|###..##|##...##|#######|.#####.',
+    '1': '...##..|..###..|.####..|##.##..|...##..|...##..|...##..|...##..|...##..|...##..|#######|#######',
+    '2': '.#####.|#######|##...##|.....##|.....##|....###|..####.|.###...|###....|##.....|#######|#######',
+    '3': '.#####.|#######|##...##|.....##|.....##|..####.|..#####|.....##|.....##|##...##|#######|.#####.',
+    '4': '##...##|##...##|##...##|##...##|##...##|##...##|#######|#######|.....##|.....##|.....##|.....##',
+    '5': '#######|#######|##.....|##.....|######.|#######|.....##|.....##|.....##|##...##|#######|.#####.',
+    '6': '.#####.|#######|##...##|##.....|##.....|######.|#######|##...##|##...##|##...##|#######|.#####.',
+    '7': '#######|#######|.....##|.....##|....##.|....##.|...##..|...##..|..##...|..##...|..##...|..##...',
+    '8': '.#####.|#######|##...##|##...##|##...##|.#####.|#######|##...##|##...##|##...##|#######|.#####.',
+    '9': '.#####.|#######|##...##|##...##|##...##|#######|.######|.....##|.....##|##...##|#######|.#####.',
+    '-': '.....|.....|.....|.....|.....|#####|#####|.....|.....|.....|.....|.....',
+    '.': '..|..|..|..|..|..|..|..|..|..|##|##',
+    ':': '..|..|..|##|##|..|..|..|##|##|..|..',
+    '/': '....##|....##|...##.|...##.|...##.|..##..|..##..|.##...|.##...|.##...|##....|##....',
+    '!': '##|##|##|##|##|##|##|##|..|..|##|##',
+}
 
+FONT_BIG = {  # 9x20 tabular clock digits: 3-px stems, 2-px bars
+    '0': '.#######.|#########|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|#########|.#######.',
+    '1': '...###...|..####...|.#####...|##.###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|.#######.|.#######.',
+    '2': '.#######.|#########|###...###|......###|......###|......###|......###|......###|.....####|..######.|.######..|####.....|###......|###......|###......|###......|###......|###......|#########|#########',
+    '3': '.#######.|#########|###...###|......###|......###|......###|......###|......###|......###|..######.|..#######|......###|......###|......###|......###|......###|......###|###...###|#########|.#######.',
+    '4': '###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|###...###|#########|#########|......###|......###|......###|......###|......###|......###|......###|......###|......###',
+    '5': '#########|#########|###......|###......|###......|###......|###......|###......|###......|########.|#########|......###|......###|......###|......###|......###|......###|###...###|#########|.#######.',
+    '6': '.#######.|#########|###...###|###......|###......|###......|###......|###......|###......|########.|#########|###...###|###...###|###...###|###...###|###...###|###...###|###...###|#########|.#######.',
+    '7': '#########|#########|......###|......###|.....###.|.....###.|.....###.|.....###.|....###..|....###..|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...|...###...',
+    '8': '.#######.|#########|###...###|###...###|###...###|###...###|###...###|###...###|###...###|.#######.|.#######.|###...###|###...###|###...###|###...###|###...###|###...###|###...###|#########|.#######.',
+    '9': '.#######.|#########|###...###|###...###|###...###|###...###|###...###|###...###|###...###|#########|.########|......###|......###|......###|......###|......###|......###|###...###|#########|.#######.',
+    ':': '...|...|...|...|...|###|###|###|...|...|...|...|...|###|###|###|...|...|...|...',
+}
 
 def panel_device():
     t = 6
@@ -474,6 +680,161 @@ def tg_label(tg):
     return TG_NAMES.get(tg, "TG " + tg)
 
 
+
+FONT_DIRS = (FONT_DIR, "/usr/share/fonts/TTF", "/usr/share/fonts/dejavu")
+
+
+def _ttf(name, size):
+    for d in FONT_DIRS:
+        try:
+            return ImageFont.truetype(os.path.join(d, name), size)
+        except Exception:
+            continue
+    return None
+
+
+class PixelFont(object):
+    """Bitmap face from a string table. Strings render once and are cached,
+    so a full repaint is a handful of 1-bit pastes."""
+
+    def __init__(self, table, cap, spacing=1, space=None, upper_only=False,
+                 fallback=("DejaVuSans-Bold.ttf", 9)):
+        self.cap = cap
+        self.spacing = spacing
+        self.upper_only = upper_only
+        self._fb_spec = fallback
+        self._fb = None
+        self.glyphs = {}
+        self.rows = cap
+        for ch, spec in table.items():
+            rows = spec.split("|")
+            self.rows = max(self.rows, len(rows))
+            self.glyphs[ch] = rows
+        self._img = {}
+        self._strs = {}
+        if space is not None:
+            self.glyphs[" "] = ["." * space] * cap
+
+    def _glyph(self, ch):
+        g = self._img.get(ch)
+        if g is not None:
+            return g
+        rows = self.glyphs.get(ch)
+        if rows is None and self.upper_only:
+            rows = self.glyphs.get(ch.upper())
+        if rows is not None:
+            w = len(rows[0])
+            im = Image.new("1", (w, self.rows), 0)
+            px = im.load()
+            for y, row in enumerate(rows):
+                for x, c in enumerate(row):
+                    if c == "#":
+                        px[x, y] = 1
+        else:
+            im = self._fallback(ch)
+        self._img[ch] = im
+        return im
+
+    def _fallback(self, ch):
+        """DejaVu, thresholded, baseline-aligned — only for missing glyphs."""
+        if self._fb is None:
+            self._fb = _ttf(*self._fb_spec) or False
+        if self._fb:
+            try:
+                w = max(1, int(math.ceil(self._fb.getlength(ch))))
+                tmp = Image.new("L", (w + 2, self.rows), 0)
+                ImageDraw.Draw(tmp).text((0, self.cap), ch, font=self._fb, fill=255, anchor="ls")
+                im = tmp.point(lambda v: 255 if v >= 128 else 0).convert("1")
+                box = im.getbbox()
+                if box:
+                    return im.crop((box[0], 0, box[2], self.rows))
+            except Exception:
+                pass
+        q = self.glyphs.get("?") or ["." * 3] * self.cap
+        im = Image.new("1", (len(q[0]), self.rows), 0)
+        for y, row in enumerate(q):
+            for x, c in enumerate(row):
+                if c == "#":
+                    im.putpixel((x, y), 1)
+        return im
+
+    def textlength(self, s):
+        if not s:
+            return 0
+        return sum(self._glyph(c).width for c in s) + self.spacing * (len(s) - 1)
+
+    def render(self, s):
+        im = self._strs.get(s)
+        if im is None:
+            w = max(1, self.textlength(s))
+            im = Image.new("1", (w, self.rows), 0)
+            x = 0
+            for c in s:
+                g = self._glyph(c)
+                im.paste(g, (x, 0))
+                x += g.width + self.spacing
+            if len(self._strs) > 256:
+                self._strs.clear()
+            self._strs[s] = im
+        return im
+
+    def draw(self, d, x, baseline, s, fill=1):
+        """Draw `s` with its baseline on row `baseline`; returns the end x."""
+        if not s:
+            return x
+        im = self.render(s)
+        d.bitmap((int(x), baseline - self.cap + 1), im, fill=fill)
+        return x + im.width
+
+
+BODY = PixelFont(FONT_BODY, 7, fallback=("DejaVuSans.ttf", 9))
+MICRO = PixelFont(FONT_MICRO, 5, upper_only=True, fallback=("DejaVuSans.ttf", 6))
+DISPLAY = PixelFont(FONT_DISPLAY, 12, upper_only=True, fallback=("DejaVuSans-Bold.ttf", 16))
+BIG = PixelFont(FONT_BIG, 20, spacing=2, fallback=("DejaVuSans-Bold.ttf", 26))
+
+# ---------------------------------------------------------------------------
+# Grid (128 x 64). 2-px margins; one 8-px baseline rhythm: every text
+# baseline sits on y = 5 (mod 8). Screens use the rows 13 / 29 / 45 / 61
+# (16-px pitch) plus 21 / 37 for label/value pairs.
+# ---------------------------------------------------------------------------
+W, H = 128, 64
+L, R = 2, 125                  # left / right text edge (inclusive)
+B_HEAD, B_ROW1, B_ROW2, B_FOOT = 13, 29, 45, 61
+B_LABEL = 37                   # micro-label row above a value row
+RULE_Y = 51                    # footer hairline
+BADGE_R = 109                  # badge right edge; the comet owns x 113-125
+COMET_C = (119.5, 8.0)
+
+
+def bar(d, baseline, y_pad=2):
+    """Inverted alert band (full bleed) around one body line."""
+    d.rectangle([0, baseline - BODY.cap + 1 - y_pad, W - 1, baseline + y_pad], fill=1)
+
+
+def chip(d, x, baseline, text, font=None):
+    """Small inverted chip (alerts inside the footer); returns end x."""
+    font = font or BODY
+    w = font.textlength(text)
+    d.rectangle([x, baseline - font.cap, x + w + 1, baseline + 1], fill=1)
+    font.draw(d, x + 1, baseline, text, fill=0)
+    return x + w + 2
+
+
+def fit(font, text, budget, ellipsis=True):
+    """Trim `text` until it fits `budget` px; adds '…' when trimmed."""
+    if font.textlength(text) <= budget:
+        return text
+    tail = "\u2026" if ellipsis else ""
+    while text and font.textlength(text.rstrip() + tail) > budget:
+        text = text[:-1]
+    return text.rstrip() + tail
+
+
+def _fit(d, prefix, tail, budget_px):
+    """v1.4 helper kept for compatibility: prefix + trimmed tail in BODY."""
+    return prefix + fit(BODY, tail, budget_px - BODY.textlength(prefix) - BODY.spacing)
+
+
 def fit_badge(d, left_end, right):
     """Shrink the header badge (2NET✓ -> 2N✓ -> ✓) until it clears the callsign."""
     cands = [right]
@@ -481,144 +842,269 @@ def fit_badge(d, left_end, right):
         cands.append(right.replace("NET", "N"))
     cands.append(right[-1])
     for c in cands:
-        if 108 - d.textlength(c, font=F_HEAD) - left_end >= 8:
+        if BADGE_R + 1 - BODY.textlength(c) - left_end >= 6:
             return c
     return cands[-1]
 
 
 def header(d, left, right):
-    d.rectangle([0, 0, 127, 15], fill=1)
-    d.text((3, 1), left, font=F_HEAD, fill=0)
-    right = fit_badge(d, 3 + d.textlength(left, font=F_HEAD), right)
-    rw = d.textlength(right, font=F_HEAD)
-    d.text((108 - rw, 1), right, font=F_HEAD, fill=0)
+    """Shared header: display-cut title, body badge right, comet corner.
+    Not inverted: inversion is reserved for alerts."""
+    left = fit(DISPLAY, left, BADGE_R - L - 24, ellipsis=False)
+    end = DISPLAY.draw(d, L, B_HEAD, left)
+    right = fit_badge(d, end, right)
+    BODY.draw(d, BADGE_R + 1 - BODY.textlength(right), B_HEAD, right)
 
 
-def draw_comet(d, ink):
+def draw_comet(d, ink=1):
     """Two-dot liveness comet, top-right corner, advancing every 0.5s."""
-    phase = int(time.time() * 2) % 6
+    phase = int(_now_ts() * 2) % 6
     head, tail = phase, (phase + 1) % 6
     for k in (head, tail):
         ang = math.radians(k * 60 - 90)
-        cx = int(round(117.5 + 5 * math.cos(ang)))
-        cy = int(round(7.5 + 5 * math.sin(ang)))
+        cx = int(round(COMET_C[0] + 5 * math.cos(ang)))
+        cy = int(round(COMET_C[1] + 5 * math.sin(ang)))
         if k == head:
             d.rectangle([cx - 1, cy - 1, cx, cy], fill=ink)
         else:
             d.rectangle([cx, cy, cx, cy], fill=ink)
 
 
-def _fit(d, prefix, tail, budget_px):
-    """Trim `tail` until prefix+tail fits within budget_px at F_BODY."""
-    while tail and d.textlength(prefix + tail, font=F_BODY) > budget_px:
-        tail = tail[:-1]
-    return prefix + tail
+def _now_ts():
+    return time.time()
+
+
+def _now():
+    return datetime.now()
+
+
+def clock_parts(now=None):
+    """('9:41', 'PM') — 12-hour clock without a leading zero."""
+    now = now or _now()
+    return "%d:%02d" % (now.hour % 12 or 12, now.minute), ("AM" if now.hour < 12 else "PM")
+
+
+def footer(d, st):
+    """Shared footer: hairline, NET✓/NET✗ + mode (+ UV! chip), clock right."""
+    d.line([L, RULE_Y, R, RULE_Y], fill=1)
+    x = L
+    if st.get("online", True):
+        x = BODY.draw(d, x, B_FOOT, "NET\u2713")
+    else:
+        x = chip(d, x, B_FOOT, "NET\u2717")
+    x = BODY.draw(d, x + 4, B_FOOT, str(st.get("mode") or "?").upper()[:6])
+    if st.get("uv"):
+        chip(d, x + 4, B_FOOT, "UV!")
+    hm, ap = clock_parts()
+    mx = R + 1 - MICRO.textlength(ap)
+    MICRO.draw(d, mx, B_FOOT, ap)
+    BODY.draw(d, mx - 2 - BODY.textlength(hm), B_FOOT, hm)
+
+
+def label_value(d, x, baseline, label, value, align="left", vfont=None):
+    """Micro-label + value on one baseline; returns (x0, x1) of the pair."""
+    vfont = vfont or BODY
+    lw, vw = MICRO.textlength(label), vfont.textlength(value)
+    total = lw + 3 + vw if label else vw
+    x0 = x if align == "left" else x + 1 - total
+    if label:
+        MICRO.draw(d, x0, baseline, label)
+        vfont.draw(d, x0 + lw + 3, baseline, value)
+    else:
+        vfont.draw(d, x0, baseline, value)
+    return x0, x0 + total
+
+
+def new_canvas():
+    img = Image.new("1", (W, H), 0)
+    return img, ImageDraw.Draw(img)
 
 
 def draw_status(dev, st):
-    img = Image.new("1", (128, 64), 0)
-    d = ImageDraw.Draw(img)
+    img, d = new_canvas()
     header(d, CALLSIGN, st["net"])
-    draw_comet(d, 0)
+    draw_comet(d, 1)
+    budget = R - L + 1
+    alert = None
     if not CONFIGURED:
-        d.text((3, 19), "SET CALLSIGN + ID", font=F_BODY, fill=1)
+        alert = "SET CALLSIGN + ID"
     elif st.get("why"):
-        d.rectangle([0, 17, 127, 32], fill=1)
-        d.text((3, 19), _fit(d, "", st["why"], 121), font=F_BODY, fill=0)
+        alert = st["why"].upper()
     elif st["live"] and st["last"] and st["tg"]:
         if st["last"] == CALLSIGN or st["raw_last"] == DMR_ID:
-            line = _fit(d, "TX → ", tg_label(st["tg"]), 121)
-            d.rectangle([0, 17, 127, 32], fill=1)
-            d.text((3, 19), line, font=F_BODY, fill=0)
+            alert = "TX \u2192 " + tg_label(st["tg"]).upper()
         else:
-            line = _fit(d, "● " + st["last"][:8] + " → ", tg_label(st["tg"]), 121)
-            d.text((3, 19), line, font=F_BODY, fill=1)
+            pre = "\u25cf " + st["last"][:8] + " \u2192 "
+            BODY.draw(d, L, B_ROW1, pre + fit(BODY, tg_label(st["tg"]), budget - BODY.textlength(pre) - 1))
     elif st["tg"]:
-        line = _fit(d, "Last on ", tg_label(st["tg"]), 121)
-        d.text((3, 19), line, font=F_BODY, fill=1)
+        pre = "Last on "
+        BODY.draw(d, L, B_ROW1, pre + fit(BODY, tg_label(st["tg"]), budget - BODY.textlength(pre) - 1))
     else:
-        d.text((3, 19), "Listening…", font=F_BODY, fill=1)
+        BODY.draw(d, L, B_ROW1, "Listening\u2026")
+    if alert:
+        bar(d, B_ROW1)
+        BODY.draw(d, L, B_ROW1, fit(BODY, alert, budget), fill=0)
+    # row 2: last heard (or RX freq) left, BER% or IP tail right
     if st["ber"] is not None:
-        r = str(st["ber"])[:4] + "%"
+        rl, rv = "BER", str(st["ber"])[:4] + "%"
+    elif st["ip_last"] != "?":
+        rl, rv = "IP", "." + st["ip_last"]
     else:
-        r = "." + st["ip_last"] if st["ip_last"] != "?" else ""
-    budget = 121
-    if r:
-        rw = d.textlength(r, font=F_BODY)
-        d.text((124 - rw, 34), r, font=F_BODY, fill=1)
-        budget = 121 - rw - 4
-    lh = "Last: " + (st["last"][:8] if st["last"] else FREQ + " MHz")
-    if st["last"] and st["age"] >= 60:
-        lh2 = lh + " %dm" % int(st["age"] // 60)
-        if d.textlength(lh2, font=F_BODY) <= budget:
-            lh = lh2
-    while d.textlength(lh, font=F_BODY) > budget and len(lh) > 6:
-        lh = lh[:-1]
-    d.text((3, 34), lh, font=F_BODY, fill=1)
-    d.line([0, 50, 127, 50], fill=1)
-    icon = "NET✓" if st["online"] else "NET✗"
-    d.text((3, 52), icon + " " + st["mode"] + ("  UV!" if st.get("uv") else ""), font=F_SMALL, fill=1)
-    clk = datetime.now().strftime("%-I:%M%p")
-    cw = d.textlength(clk, font=F_SMALL)
-    d.text((124 - cw, 52), clk, font=F_SMALL, fill=1)
+        rl, rv = "", ""
+    right_x0 = R + 1
+    if rv:
+        right_x0, _ = label_value(d, R, B_ROW2, rl, rv, align="right")
+    room = right_x0 - 6 - L
+    if st["last"]:
+        call = st["last"][:8]
+        age = (" %dm" % int(st["age"] // 60)) if st["age"] >= 60 else ""
+        lw = MICRO.textlength("LAST") + 3
+        if BODY.textlength(call + age) > room - lw:
+            age = ""
+        label_value(d, L, B_ROW2, "LAST", fit(BODY, call + age, room - lw))
+    else:
+        x = MICRO.draw(d, L, B_ROW2, "RX") + 3
+        x = BODY.draw(d, x, B_ROW2, FREQ)
+        if x + 3 + MICRO.textlength("MHZ") <= L + room:
+            MICRO.draw(d, x + 3, B_ROW2, "MHZ")
+    footer(d, st)
     dev.display(img)
+
+
+def wifi_level(dbm):
+    """dBm -> 0..4 bars (>= -55 / -65 / -75 / -85)."""
+    if dbm is None:
+        return 0
+    for n, edge in ((4, -55), (3, -65), (2, -75), (1, -85)):
+        if dbm >= edge:
+            return n
+    return 0
+
+
+WIFI_WORDS = {4: "EXCELLENT", 3: "GOOD", 2: "FAIR", 1: "WEAK", 0: "NO SIGNAL"}
+
+
+def signal_bars(d, x, baseline, level):
+    """Four 3-px bars, 3/6/9/12 px tall; unlit bars keep a 1-px floor."""
+    for i in range(4):
+        h = 3 * (i + 1)
+        bx = x + i * 4
+        if i < level:
+            d.rectangle([bx, baseline - h + 1, bx + 2, baseline], fill=1)
+        else:
+            d.rectangle([bx, baseline, bx + 2, baseline], fill=1)
+    return x + 15
 
 
 def draw_wifi(dev, st):
-    img = Image.new("1", (128, 64), 0)
-    d = ImageDraw.Draw(img)
+    """Hero row: bars + dBm. The IP rides on the hero row when it fits, so the
+    SSID gets the full width below; a long IP drops to the value row instead."""
+    img, d = new_canvas()
     dbm, ssid = get_wifi()
     header(d, "WI-FI", st["net"])
-    draw_comet(d, 0)
-    txt = (str(dbm) + " dBm") if dbm is not None else "no signal?"
-    tw = d.textlength(txt, font=F_BIG)
-    d.text(((128 - tw) // 2, 20), txt, font=F_BIG, fill=1)
-    d.text((3, 44), "SSID " + ssid[:18], font=F_SMALL, fill=1)
+    draw_comet(d, 1)
+    lvl = wifi_level(dbm)
+    x = signal_bars(d, L, B_ROW1, lvl) + 4
+    x = DISPLAY.draw(d, x, B_ROW1, str(dbm) if dbm is not None else "--")
+    hero_end = MICRO.draw(d, x + 2, B_ROW1, "DBM")
     ip, _ = get_net_info()
-    iw = d.textlength(ip, font=F_SMALL)
-    d.text((124 - iw, 54), ip, font=F_SMALL, fill=1)
+    ipw = BODY.textlength(ip)
+    if hero_end + 6 <= R + 1 - ipw:
+        BODY.draw(d, R + 1 - ipw, B_ROW1, ip)
+        label_value(d, L, B_ROW2, "SSID", fit(BODY, ssid, R + 1 - L - MICRO.textlength("SSID") - 3))
+    else:
+        word = WIFI_WORDS[lvl] if dbm is not None else "NO SIGNAL"
+        MICRO.draw(d, R + 1 - MICRO.textlength(word), B_ROW1, word)
+        MICRO.draw(d, L, B_LABEL, "SSID")
+        MICRO.draw(d, R + 1 - MICRO.textlength("IP"), B_LABEL, "IP")
+        BODY.draw(d, R + 1 - ipw, B_ROW2, ip)
+        BODY.draw(d, L, B_ROW2, fit(BODY, ssid, R + 1 - ipw - 6 - L))
+    footer(d, st)
     dev.display(img)
 
 
+def _value_runs(text):
+    """Split '23h 59m' / '52.1' into (run, face) pairs: numbers in the display
+    cut, units in micro-caps (Apple-style small units)."""
+    runs, cur, kind = [], "", None
+    for ch in text:
+        k = "n" if (ch.isdigit() or ch in ".-") else ("s" if ch == " " else "u")
+        if k != kind and cur:
+            runs.append((cur, kind))
+            cur = ""
+        cur += ch
+        kind = k
+    if cur:
+        runs.append((cur, kind))
+    return runs
+
+
+def value_width(text):
+    w = 0
+    for run, k in _value_runs(text):
+        w += {"n": DISPLAY.textlength(run) + 1, "u": MICRO.textlength(run) + 1, "s": 2}[k]
+    return max(0, w - 1)
+
+
+def draw_value(d, x, baseline, text):
+    for run, k in _value_runs(text):
+        if k == "n":
+            x = DISPLAY.draw(d, x, baseline, run) + 1
+        elif k == "u":
+            x = MICRO.draw(d, x, baseline, run.upper()) + 1
+        else:
+            x += 2
+    return x
+
+
 def draw_vitals(dev, st):
-    img = Image.new("1", (128, 64), 0)
-    d = ImageDraw.Draw(img)
+    img, d = new_canvas()
     header(d, "SYSTEM", st["net"])
-    draw_comet(d, 0)
-    d.text((3, 20), "TEMP  " + get_temp() + "C", font=F_BODY, fill=1)
-    d.text((3, 34), "UP    " + get_uptime(), font=F_BODY, fill=1)
+    draw_comet(d, 1)
     try:
         la = "%.2f" % os.getloadavg()[0]
     except Exception:
         la = "--"
-    d.text((3, 48), "LOAD  " + la + ("  UV!" if under_voltage() else ""), font=F_BODY, fill=1)
+    t = get_temp()
+    cols = [("TEMP", (t + "\u00b0C") if t != "--" else "--", "left"),
+            ("UPTIME", get_uptime(), "center"),
+            ("LOAD", la, "right")]
+    for label, val, align in cols:
+        vw, lw = value_width(val), MICRO.textlength(label)
+        if align == "left":
+            vx, lx = L, L
+        elif align == "right":
+            vx, lx = R + 1 - vw, R + 1 - lw
+        else:
+            vx, lx = W // 2 - vw // 2, W // 2 - lw // 2
+        MICRO.draw(d, lx, B_ROW1, label)
+        draw_value(d, vx, B_ROW2, val)
+    st = dict(st)
+    st["uv"] = under_voltage()
+    footer(d, st)
     dev.display(img)
 
 
-def draw_nyx(dev, st, pet_idle):
-    img = Image.new("1", (128, 64), 0)
-    d = ImageDraw.Draw(img)
+DASH_VERSION = "1.8"
+
+
+def draw_splash(dev):
+    img, d = new_canvas()
+    DISPLAY.draw(d, L, B_HEAD, fit(DISPLAY, CALLSIGN[:8] or "HOTSPOT", R + 1 - L, ellipsis=False))
+    x = L
+    for ch in "HOTSPOT":          # tracked caps: +1 px letterspacing
+        x = BODY.draw(d, x, B_ROW1, ch) + 1
+    MICRO.draw(d, L, B_ROW2, "DASH V" + DASH_VERSION)
+    BODY.draw(d, L, B_FOOT, fit(BODY, "mortemhive", R + 1 - L))
     draw_comet(d, 1)
-    img.paste(pet_idle, (4, 8), pet_idle)
-    x = 4 + pet_idle.width + 8
-    d.text((x, 4), "NYX", font=F_BIG, fill=1)
-    d.text((x, 30), "online", font=F_SMALL, fill=1)
-    d.text((x, 42), "hi friend ♥", font=F_SMALL, fill=1)
-    d.text((x, 54), datetime.now().strftime("%-I:%M%p"), font=F_SMALL, fill=1)
     dev.display(img)
 
 
-def splash(dev, pet_wave):
-    img = Image.new("1", (128, 64), 0)
-    d = ImageDraw.Draw(img)
-    img.paste(pet_wave, (2, 6), pet_wave)
-    x = 2 + pet_wave.width + 6
-    d.text((x, 4), CALLSIGN[:8], font=F_TITLE, fill=1)
-    d.text((x, 26), "HOTSPOT", font=F_HEAD, fill=1)
-    d.text((x, 42), "dash v1.7", font=F_SMALL, fill=1)
-    d.text((x, 53), "by nyx ♥", font=F_SMALL, fill=1)
-    dev.display(img)
-    time.sleep(2.5)
+def splash(dev):
+    """2.5 s hello."""
+    for _ in range(5):
+        draw_splash(dev)
+        time.sleep(0.5)
 
 
 def main():
@@ -633,10 +1119,8 @@ def main():
     if dev is None:
         sys.exit("no panel")
     print("panel ready (type %s)" % t, flush=True)
-    pet_wave = rows_to_image(PET_WAVE)
-    pet_idle = rows_to_image(PET_IDLE)
     start_net_worker()
-    splash(dev, pet_wave)
+    splash(dev)
     car = {"last_activity": time.time(), "idx": 1, "flip": time.time(), "rotating": False}
     while True:
         try:
@@ -655,7 +1139,7 @@ def main():
                     car["idx"] = 1
                 elif now - car["flip"] > CAROUSEL_PERIOD:
                     car["flip"] = now
-                    car["idx"] = (car["idx"] + 1) % 4
+                    car["idx"] = (car["idx"] + 1) % 3
                 screen = car["idx"]
             else:
                 screen = 0
@@ -663,10 +1147,8 @@ def main():
                 draw_status(dev, st)
             elif screen == 1:
                 draw_wifi(dev, st)
-            elif screen == 2:
-                draw_vitals(dev, st)
             else:
-                draw_nyx(dev, st, pet_idle)
+                draw_vitals(dev, st)
         except Exception as e:
             print("render error:", e, flush=True)
         time.sleep(0.5)

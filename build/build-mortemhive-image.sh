@@ -152,7 +152,7 @@ KEEP YOUR SETTINGS ACROSS RE-FLASHES: drop a mortemhive-settings.conf here
 on first boot, then deleted. Make one from a working unit with
   sudo /opt/mortemhive/bin/mortemhive-settings-export.sh   (see README.md)
 
-What you get: custom OLED dashboard (status / wifi / system / mascot screens, TX strip,
+What you get: custom OLED dashboard (status / wifi / system screens, TX strip,
 liveness comet), self-healing display setup (the custom dashboard ALWAYS wins over
 MMDVMHost's stock screens), hardware watchdog + freeze-reaper shields, DMRGateway ready for
 BrandMeister (TGIF ships disabled - switch it on in the browser, see the setup guide).
