@@ -6,6 +6,10 @@
 #   TX strip held from voice header to end-of-transmission (cap 180 s);
 #   reachability check runs in a background thread (comet never blocks);
 #   log parses cached by (st_size, st_mtime_ns); lenient configparser.
+#   "Why it isn't transmitting": the status screen shows the guard's reason
+#   (/run/hotspot-guard.reason), a settings-seed error, or the last DMRGateway
+#   login failure. Under-voltage badge "UV!" from vcgencmd get_throttled
+#   (bit 0 = now, bit 16 = since boot), checked at most every 60 s.
 # v1.6: 'SET CALLSIGN + ID' now also triggers while the DMR Id is still the
 #   stock placeholder (1234567) - mirrors hotspot-config-guard's checks.
 # v1.5: shows 'SET CALLSIGN + ID' until the unit is configured
@@ -362,13 +366,83 @@ def _parse_mmdvm(lines):
     return r
 
 
+RE_GW_UP = re.compile(r"([\w.+-]+), Logged into the master successfully")
+RE_GW_FAIL = re.compile(r"([\w.+-]+), (?:Login to the master has failed|Connection to the master has timed out"
+                        r"|.*?(?:login|password).*?(?:fail|reject|NAK))", re.I)
+
+
 def _parse_gw(lines):
-    nets = []
+    nets, fail = [], None
     for ln in lines:
-        m = re.search(r"([\w.+-]+), Logged into the master successfully", ln)
-        if m and m.group(1) not in nets:
-            nets.append(m.group(1))
-    return {"nets": nets}
+        m = RE_GW_UP.search(ln)
+        if m:
+            if m.group(1) not in nets:
+                nets.append(m.group(1))
+            if fail and fail == m.group(1):
+                fail = None            # recovered since the failure
+            continue
+        m = RE_GW_FAIL.search(ln)
+        if m:
+            fail = m.group(1)
+            if fail in nets:
+                nets.remove(fail)
+    return {"nets": nets, "fail": fail}
+
+
+GUARD_REASON = "/run/hotspot-guard.reason"
+SEED_ERROR = "/run/mortemhive-settings.error"
+
+
+def _read_small(path):
+    try:
+        with open(path) as fh:
+            return fh.read(200).strip()
+    except OSError:
+        return ""
+
+
+def why_not_tx(gw_fail):
+    """Short (<= 17 char) reason the hotspot is not on the air, or ''."""
+    seed = _read_small(SEED_ERROR)
+    if seed:
+        m = re.search(r"line (\d+)", seed)
+        return "SEED ERR L" + m.group(1) if m else "SEED FILE ERROR"
+    r = _read_small(GUARD_REASON)
+    if r:
+        first = r.split(";")[0]
+        low = first.lower()
+        if "callsign" in low:
+            return "SET CALLSIGN"
+        if "dmr id" in low:
+            return "SET DMR ID"
+        n = re.search(r"Network (\d+)", first)
+        tag = ("N" + n.group(1) + " ") if n else ""
+        if "change_me" in low or "password" in low:
+            return "SET " + tag + "PASSWORD"
+        if "id does not match" in low:
+            return tag + "ID MISMATCH"
+        return "HELD: " + first[:11]
+    if gw_fail:
+        return (gw_fail[:8] + " LOGIN ✗")
+    return ""
+
+
+_PWR = {"uv": False, "t": -1e9}
+
+
+def under_voltage():
+    """True if under-voltage now (bit 0) or since boot (bit 16); <=1 fork/60 s."""
+    now = time.monotonic()
+    if now - _PWR["t"] >= 60:
+        _PWR["t"] = now
+        try:
+            out = subprocess.check_output(["vcgencmd", "get_throttled"],
+                                          stderr=subprocess.DEVNULL, timeout=3).decode()
+            v = int(out.strip().split("=")[1], 16)
+            _PWR["uv"] = bool(v & 0x1 or v & 0x10000)
+        except Exception:
+            pass
+    return _PWR["uv"]
 
 
 def parse_state():
@@ -388,6 +462,8 @@ def parse_state():
         st["live"] = mm["open"] and -5 <= st["age"] <= TX_CAP
     gw = _cached(newest_log("DMRGateway"), 80, _parse_gw)
     st["net"] = "%dNET✓" % len(gw["nets"]) if gw["nets"] else "-"
+    st["why"] = why_not_tx(gw["fail"])
+    st["uv"] = under_voltage()
     ip, online = get_net_info()
     st["ip_last"] = ip.split(".")[-1]
     st["online"] = online
@@ -446,6 +522,9 @@ def draw_status(dev, st):
     draw_comet(d, 0)
     if not CONFIGURED:
         d.text((3, 19), "SET CALLSIGN + ID", font=F_BODY, fill=1)
+    elif st.get("why"):
+        d.rectangle([0, 17, 127, 32], fill=1)
+        d.text((3, 19), _fit(d, "", st["why"], 121), font=F_BODY, fill=0)
     elif st["live"] and st["last"] and st["tg"]:
         if st["last"] == CALLSIGN or st["raw_last"] == DMR_ID:
             line = _fit(d, "TX → ", tg_label(st["tg"]), 121)
@@ -478,7 +557,7 @@ def draw_status(dev, st):
     d.text((3, 34), lh, font=F_BODY, fill=1)
     d.line([0, 50, 127, 50], fill=1)
     icon = "NET✓" if st["online"] else "NET✗"
-    d.text((3, 52), icon + " " + st["mode"], font=F_SMALL, fill=1)
+    d.text((3, 52), icon + " " + st["mode"] + ("  UV!" if st.get("uv") else ""), font=F_SMALL, fill=1)
     clk = datetime.now().strftime("%-I:%M%p")
     cw = d.textlength(clk, font=F_SMALL)
     d.text((124 - cw, 52), clk, font=F_SMALL, fill=1)
@@ -512,7 +591,7 @@ def draw_vitals(dev, st):
         la = "%.2f" % os.getloadavg()[0]
     except Exception:
         la = "--"
-    d.text((3, 48), "LOAD  " + la, font=F_BODY, fill=1)
+    d.text((3, 48), "LOAD  " + la + ("  UV!" if under_voltage() else ""), font=F_BODY, fill=1)
     dev.display(img)
 
 

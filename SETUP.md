@@ -85,6 +85,13 @@ freezes, the Pi is struggling; that is its job.
 - `SET CALLSIGN + ID` — the unit is not configured yet (see section 2); it clears by itself
   once both are real.
 - `Listening…` — configured; the modem is idle and waiting for activity.
+- An inverted line such as `SET N1 PASSWORD`, `SET DMR ID`, `N1 ID MISMATCH` — the
+  no-transmit guard is holding the modem off and this is why (the full text is in
+  `/run/hotspot-guard.reason`). `BM_3102 LOGIN ✗` — the gateway's last login to that network
+  failed (usually a wrong Hotspot Security password). `SEED ERR L12` — your
+  `mortemhive-settings.conf` has a problem on line 12 and was not applied.
+- `UV!` (bottom line / SYSTEM screen) — the Pi has seen under-voltage since boot. Use a better
+  power supply or a shorter, thicker USB cable; low voltage causes random Wi-Fi and SD trouble.
 - `NET✓` / `NET✗` (bottom line) — internet reachability, checked every ~20 seconds.
 - `no signal?` (Wi-Fi screen) — the Wi-Fi chip has not joined a network yet.
 - `1NET✓` / `2NET✓` or just `-` (top badge) — how many DMR networks are logged in; `-` until
