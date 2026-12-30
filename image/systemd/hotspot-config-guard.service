@@ -1,12 +1,13 @@
 [Unit]
 Description=MortemHive no-transmit guard (boot-time enforce + check)
 After=mmdvmhost.service dmrgateway.service
-Wants=mmdvmhost.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/hotspot-config-guard.sh --enforce
+# exit 1 = "not configured yet": expected on a fresh unit, not a unit failure
+SuccessExitStatus=1
+ExecStart=/opt/mortemhive/bin/hotspot-config-guard.sh --enforce
 
 [Install]
 WantedBy=multi-user.target

@@ -13,37 +13,45 @@
 # MMDVMHost reads its config, on every start. Best-effort by design: it never
 # blocks the service start, and it logs what it did.
 #
-# Opt-out: if the custom dashboard service is disabled or masked, the admin
-# has deliberately retired the custom screen — this script then does nothing
-# and their display choice is left alone.
+# Opt-out (v1.4): acts ONLY while hotspot-oled.service is enabled; any other
+# state (disabled, masked, not-found, static) leaves the display choice alone.
 #
-# Test hooks: MMDVM_CONF overrides the config path (fixtures).
+# Test hooks: MMDVM_CONF overrides the config path; OLED_ENABLED=enabled
+# skips the systemctl query; ASSERT_LOCK overrides the lock file (fixtures).
 MMDVM_CONF="${MMDVM_CONF:-/etc/mmdvmhost}"
+ASSERT_LOCK="${ASSERT_LOCK:-/run/mortemhive-rw.lock}"
+log() { logger -t hotspot-display-assert "$1" 2>/dev/null || true; }
 
 [ -f "$MMDVM_CONF" ] || exit 0
 
-# Respect a deliberate opt-out.
-case "$(systemctl is-enabled hotspot-oled.service 2>/dev/null)" in
-  disabled|masked) exit 0 ;;
-esac
+state="${OLED_ENABLED:-$(systemctl is-enabled hotspot-oled.service 2>/dev/null)}"
+[ "$state" = enabled ] || exit 0
 
-# Nothing to assert if the key is absent (MMDVMHost default) or already None.
-grep -qE '^Display=' "$MMDVM_CONF" || exit 0
-grep -qE '^Display=None[[:space:]]*$' "$MMDVM_CONF" && exit 0
+# Only [General] Display matters; other sections may carry their own keys.
+general_display() {
+  awk '/^[[:space:]]*\[/{f=($0 ~ /^[[:space:]]*\[General\][[:space:]]*$/); next}
+       f && /^[[:space:]]*Display[[:space:]]*=/{sub(/^[^=]*=[[:space:]]*/,""); sub(/[[:space:]\r]+$/,""); print; exit}' "$MMDVM_CONF"
+}
+cur=$(general_display)
+[ -z "$cur" ] && exit 0            # key absent: MMDVMHost default, nothing to do
+[ "$cur" = None ] && exit 0
+
+# Serialise against other MortemHive writers (settings seed, finisher).
+exec 9>"$ASSERT_LOCK" 2>/dev/null && { flock -w 30 9 || { log "WARN: lock busy, skipped"; exit 0; }; }
 
 # Rootfs is read-only by design: remount rw, edit, sync, restore prior state.
 was_ro=0
-mount 2>/dev/null | grep -E ' on / type ' | grep -q '(ro,' && was_ro=1
-mount -o remount,rw / 2>/dev/null || true
-sed -i 's/^Display=.*/Display=None/' "$MMDVM_CONF" 2>/dev/null || true
+findmnt -no OPTIONS / 2>/dev/null | tr ',' '\n' | grep -qx ro && was_ro=1
+[ "$was_ro" = 1 ] && { mount -o remount,rw / 2>/dev/null || true; }
+sed -i -E '/^[[:space:]]*\[General\][[:space:]]*$/,/^[[:space:]]*\[/ s/^[[:space:]]*Display[[:space:]]*=.*/Display=None/' "$MMDVM_CONF" 2>/dev/null || true
 sync
-if [ "$was_ro" = 1 ]; then
-  mount -o remount,ro / 2>/dev/null || true
+if [ "$was_ro" = 1 ] && ! mount -o remount,ro / 2>/dev/null; then
+  log "WARN: read-only remount deferred (rootfs busy); it stays rw until the next remount or reboot"
 fi
 
-if grep -qE '^Display=None[[:space:]]*$' "$MMDVM_CONF"; then
-  logger -t hotspot-display-assert "MMDVMHost Display re-asserted to None (custom dashboard owns the panel)" 2>/dev/null || true
+if [ "$(general_display)" = None ]; then
+  log "MMDVMHost [General] Display re-asserted to None (custom dashboard owns the panel)"
 else
-  logger -t hotspot-display-assert "WARN: could not re-assert Display=None (rootfs still read-only?)" 2>/dev/null || true
+  log "WARN: could not re-assert Display=None (rootfs still read-only?)"
 fi
 exit 0

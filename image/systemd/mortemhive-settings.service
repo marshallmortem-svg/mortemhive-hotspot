@@ -1,0 +1,18 @@
+[Unit]
+Description=MortemHive settings seed (apply /boot/mortemhive-settings.conf, then delete it)
+DefaultDependencies=no
+After=local-fs.target
+Before=mmdvmhost.service dmrgateway.service hotspot-config-guard.service hotspot-oled.service network-pre.target dhcpcd.service wpa_supplicant.service
+Wants=network-pre.target
+ConditionPathExistsGlob=|/boot/mortemhive-settings.conf
+ConditionPathExistsGlob=|/boot/firmware/mortemhive-settings.conf
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mortemhive/bin/mortemhive-settings.sh
+TimeoutStartSec=120
+# never block boot
+SuccessExitStatus=0 1 2
+
+[Install]
+WantedBy=multi-user.target

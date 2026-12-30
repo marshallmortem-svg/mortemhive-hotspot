@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
 # hotspot-oled-dash.py — MortemHive Hotspot: live dashboard for the MMDVM hat OLED.
+# v1.7 (MortemHive v1.4): identity + FREQ refresh when /etc/mmdvmhost changes
+#   (Apply Changes no longer needs a reboot to clear 'SET CALLSIGN + ID');
+#   FREQ from [Info] RXFrequency; private calls (e.g. Parrot 9990) shown;
+#   TX strip held from voice header to end-of-transmission (cap 180 s);
+#   reachability check runs in a background thread (comet never blocks);
+#   log parses cached by (st_size, st_mtime_ns); lenient configparser.
+#   "Why it isn't transmitting": the status screen shows the guard's reason
+#   (/run/hotspot-guard.reason), a settings-seed error, or the last DMRGateway
+#   login failure. Under-voltage badge "UV!" from vcgencmd get_throttled
+#   (bit 0 = now, bit 16 = since boot), checked at most every 60 s.
 # v1.6: 'SET CALLSIGN + ID' now also triggers while the DMR Id is still the
 #   stock placeholder (1234567) - mirrors hotspot-config-guard's checks.
 # v1.5: shows 'SET CALLSIGN + ID' until the unit is configured
@@ -21,7 +31,7 @@
 #   header); parse log timestamps as UTC (negative age kept it stuck 'live');
 #   numeric DMR IDs now resolve to callsigns via DMRIds.dat (TSV, cached).
 # v1.1 (Nyx, 2026-10-02): select newest MMDVM/DMRGateway log by mtime (UTC naming).
-# Deployed as /usr/local/sbin/hotspot-oled-dash.py, systemd unit hotspot-oled.service.
+# Deployed as /opt/mortemhive/bin/hotspot-oled-dash.py, systemd unit hotspot-oled.service.
 # Panel class from /etc/mmdvmhost [OLED] Type (3 = SSD1306, 6 = SH1106).
 import configparser
 import glob
@@ -31,6 +41,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -40,30 +51,55 @@ from luma.oled.device import ssd1306, sh1106
 
 CONFIG = "/etc/mmdvmhost"
 LOGDIR = "/var/log/pi-star"
-def _read_identity():
-    """Callsign + DMR ID from /etc/mmdvmhost [General] (set via the Pi-Star dashboard)."""
-    cs, did = "N0CALL", ""
+PLACEHOLDER_CALLS = ("", "N0CALL", "M1ABC", "MT1998", "YOUR_CALL")
+
+
+def read_ini(path):
+    """Lenient INI read: Pi-Star files can carry duplicate keys and '%' values."""
+    cfg = configparser.ConfigParser(strict=False, interpolation=None)
+    cfg.optionxform = str
     try:
-        cfg = configparser.ConfigParser()
-        cfg.read(CONFIG)
-        cs = (cfg.get("General", "Callsign", fallback="", raw=True) or "").strip() or "N0CALL"
-        did = (cfg.get("General", "Id", fallback="", raw=True) or "").strip()
+        cfg.read(path)
     except Exception:
         pass
-    return cs, did
+    return cfg
 
 
-CALLSIGN, DMR_ID = _read_identity()
+def _read_identity():
+    """Callsign, DMR ID, FREQ from /etc/mmdvmhost (set via the Pi-Star dashboard)."""
+    cfg = read_ini(CONFIG)
+    cs = (cfg.get("General", "Callsign", fallback="") or "").strip().strip('"').upper() or "N0CALL"
+    did = (cfg.get("General", "Id", fallback="") or "").strip().strip('"')
+    rx = (cfg.get("Info", "RXFrequency", fallback="") or "").strip().strip('"')
+    freq = "%.4f" % (int(rx) / 1e6) if rx.isdigit() and int(rx) > 0 else "---.----"
+    return cs, did, freq
 
 
 def _configured(cs, did):
     """True when a real station identity is set (mirrors hotspot-config-guard)."""
-    return cs not in ("", "N0CALL", "MT1998") and did not in ("", "1234567")
+    return cs not in PLACEHOLDER_CALLS and bool(re.fullmatch(r"\d{7}", did)) and did != "1234567"
 
 
+CALLSIGN, DMR_ID, FREQ = _read_identity()
 CONFIGURED = _configured(CALLSIGN, DMR_ID)
+_CFG_STAMP = None
 
-FREQ = "446.5500"
+
+def refresh_identity():
+    """Re-read identity when /etc/mmdvmhost changes (cheap: one stat per frame)."""
+    global CALLSIGN, DMR_ID, FREQ, CONFIGURED, _CFG_STAMP
+    try:
+        st = os.stat(CONFIG)
+        stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        stamp = None
+    if stamp == _CFG_STAMP:
+        return
+    _CFG_STAMP = stamp
+    CALLSIGN, DMR_ID, FREQ = _read_identity()
+    CONFIGURED = _configured(CALLSIGN, DMR_ID)
+    _ID_CACHE.clear()
+
 FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 IDLE_ROTATE_AFTER = 60
 CAROUSEL_PERIOD = 8
@@ -81,7 +117,13 @@ TG_NAMES = {
 }
 
 RE_MODE = re.compile(r"Mode set to (\w+)")
-RE_VOICE = re.compile(r"received (?:RF|network) (?:voice )?header from (\S+) to TG (\S+)")
+# group 1 = source, group 2 = destination (talkgroup OR private-call target)
+RE_VOICE = re.compile(r"received (?:RF|network) (?:voice )?header from (\S+) to (?:TG )?(\S+)")
+RE_END = re.compile(r"(?:received (?:RF|network) end of (?:voice )?transmission"
+                    r"|(?:RF|network) (?:voice )?transmission lost"
+                    r"|network watchdog has expired)")
+RE_TS = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+TX_CAP = 180  # s; MMDVMHost's default timeout — a strip never sticks longer
 RE_BER = re.compile(r"BER: ([\d.]+)%(?:, RSSI: (-?\d+))?")
 
 # chibi-Nyx sprites (1 = lit pixel). Wave = splash hello, idle = NYX screen.
@@ -112,9 +154,7 @@ def rows_to_image(rows):
 def panel_device():
     t = 6
     try:
-        cfg = configparser.ConfigParser()
-        cfg.read(CONFIG)
-        t = cfg.getint("OLED", "Type", fallback=6)
+        t = read_ini(CONFIG).getint("OLED", "Type", fallback=6)
     except Exception:
         pass
     serial = i2c(port=1, address=0x3C)
@@ -152,32 +192,39 @@ def newest_log(name):
     return best
 
 
-_NET_CACHE = {"ip": "0.0.0.0", "online": True, "ip_t": 0.0, "on_t": 0.0}
+_NET_CACHE = {"ip": "0.0.0.0", "online": True}
 _WIFI_CACHE = {"dbm": None, "ssid": "?", "t": 0.0}
 _VITAL_CACHE = {"temp": "--", "t": 0.0}
 
 
-def get_net_info():
-    now = time.time()
-    if now - _NET_CACHE["ip_t"] > 60 or _NET_CACHE["ip"] == "0.0.0.0":
+def _net_worker():
+    """Background reachability + IP probe every 20 s. A TCP connect (not ICMP,
+    which some networks drop) with a hard timeout; the render loop only ever
+    reads the cached result, so the comet never stalls on a dead network."""
+    while True:
+        ip = "0.0.0.0"
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.settimeout(1)
-            s.connect(("1.1.1.1", 53))
-            _NET_CACHE["ip"] = s.getsockname()[0]
-            s.close()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("1.1.1.1", 53))  # UDP connect: no packet sent
+                ip = s.getsockname()[0]
         except Exception:
             pass
-        _NET_CACHE["ip_t"] = now
-    if now - _NET_CACHE["on_t"] > 20:
-        try:
-            r = subprocess.run(["ping", "-c", "1", "-W", "2", "1.1.1.1"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=4)
-            _NET_CACHE["online"] = (r.returncode == 0)
-        except Exception:
-            _NET_CACHE["online"] = False
-        _NET_CACHE["on_t"] = now
+        online = False
+        if ip != "0.0.0.0":
+            try:
+                socket.create_connection(("1.1.1.1", 53), timeout=3).close()
+                online = True
+            except Exception:
+                online = False
+        _NET_CACHE.update({"ip": ip, "online": online})
+        time.sleep(20)
+
+
+def start_net_worker():
+    threading.Thread(target=_net_worker, name="netprobe", daemon=True).start()
+
+
+def get_net_info():
     return _NET_CACHE["ip"], _NET_CACHE["online"]
 
 
@@ -264,42 +311,159 @@ def resolve_id(num):
     return call
 
 
-def parse_state():
-    st = {"mode": "?", "tg": None, "last": None, "raw_last": None, "live": False, "age": 999,
-          "ber": None, "rssi": None, "net": "-", "ip_last": "?", "online": True}
-    p = newest_log("MMDVM")
-    lines = tail_lines(p, 140) if p else []
-    now = time.time()
+_LOG_CACHE = {}
+
+
+def _cached(path, n, fn):
+    """Parse the tail of `path` with fn(lines) only when the file changed,
+    keyed by (path, st_size, st_mtime_ns)."""
+    if not path:
+        return fn([])
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return fn([])
+    hit = _LOG_CACHE.get(n)
+    if hit and hit[0] == key:
+        return hit[1]
+    res = fn(tail_lines(path, n))
+    _LOG_CACHE[n] = (key, res)
+    return res
+
+
+def _log_ts(ln):
+    m = RE_TS.search(ln)
+    if not m:
+        return None
+    return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(
+        tzinfo=timezone.utc).timestamp()
+
+
+def _parse_mmdvm(lines):
+    r = {"mode": "?", "tg": None, "src": None, "start": None, "open": False,
+         "ber": None, "rssi": None}
     for ln in lines:
         try:
             m = RE_MODE.search(ln)
             if m:
-                st["mode"] = m.group(1)
+                r["mode"] = m.group(1)
             m = RE_VOICE.search(ln)
             if m:
-                st["tg"] = m.group(2)
-                st["raw_last"] = m.group(1)
-                st["last"] = resolve_id(m.group(1)) or m.group(1)
-                ts = re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", ln)
-                if ts:
-                    t = datetime.strptime(ts.group(1), "%Y-%m-%d %H:%M:%S").replace(
-                        tzinfo=timezone.utc).timestamp()
-                    st["age"] = now - t
-                st["live"] = st["age"] <= 4.5
+                r["src"], r["tg"] = m.group(1), m.group(2).rstrip(",")
+                r["start"] = _log_ts(ln)
+                r["open"] = True
+                r["ber"] = r["rssi"] = None
+                continue
+            if RE_END.search(ln):
+                r["open"] = False
             m = RE_BER.search(ln)
             if m:
-                st["ber"] = m.group(1)
-                st["rssi"] = m.group(2)
+                r["ber"] = m.group(1)
+                r["rssi"] = m.group(2)
         except Exception:
             continue
-    gwf = newest_log("DMRGateway")
-    gw = tail_lines(gwf, 80) if gwf else []
-    nets = []
-    for ln in gw:
-        m = re.search(r"([\w.+-]+), Logged into the master successfully", ln)
-        if m and m.group(1) not in nets:
-            nets.append(m.group(1))
-    st["net"] = "%dNET✓" % len(nets) if nets else "-"
+    return r
+
+
+RE_GW_UP = re.compile(r"([\w.+-]+), Logged into the master successfully")
+RE_GW_FAIL = re.compile(r"([\w.+-]+), (?:Login to the master has failed|Connection to the master has timed out"
+                        r"|.*?(?:login|password).*?(?:fail|reject|NAK))", re.I)
+
+
+def _parse_gw(lines):
+    nets, fail = [], None
+    for ln in lines:
+        m = RE_GW_UP.search(ln)
+        if m:
+            if m.group(1) not in nets:
+                nets.append(m.group(1))
+            if fail and fail == m.group(1):
+                fail = None            # recovered since the failure
+            continue
+        m = RE_GW_FAIL.search(ln)
+        if m:
+            fail = m.group(1)
+            if fail in nets:
+                nets.remove(fail)
+    return {"nets": nets, "fail": fail}
+
+
+GUARD_REASON = "/run/hotspot-guard.reason"
+SEED_ERROR = "/run/mortemhive-settings.error"
+
+
+def _read_small(path):
+    try:
+        with open(path) as fh:
+            return fh.read(200).strip()
+    except OSError:
+        return ""
+
+
+def why_not_tx(gw_fail):
+    """Short (<= 17 char) reason the hotspot is not on the air, or ''."""
+    seed = _read_small(SEED_ERROR)
+    if seed:
+        m = re.search(r"line (\d+)", seed)
+        return "SEED ERR L" + m.group(1) if m else "SEED FILE ERROR"
+    r = _read_small(GUARD_REASON)
+    if r:
+        first = r.split(";")[0]
+        low = first.lower()
+        if "callsign" in low:
+            return "SET CALLSIGN"
+        if "dmr id" in low:
+            return "SET DMR ID"
+        n = re.search(r"Network (\d+)", first)
+        tag = ("N" + n.group(1) + " ") if n else ""
+        if "change_me" in low or "password" in low:
+            return "SET " + tag + "PASSWORD"
+        if "id does not match" in low:
+            return tag + "ID MISMATCH"
+        return "HELD: " + first[:11]
+    if gw_fail:
+        return (gw_fail[:8] + " LOGIN ✗")
+    return ""
+
+
+_PWR = {"uv": False, "t": -1e9}
+
+
+def under_voltage():
+    """True if under-voltage now (bit 0) or since boot (bit 16); <=1 fork/60 s."""
+    now = time.monotonic()
+    if now - _PWR["t"] >= 60:
+        _PWR["t"] = now
+        try:
+            out = subprocess.check_output(["vcgencmd", "get_throttled"],
+                                          stderr=subprocess.DEVNULL, timeout=3).decode()
+            v = int(out.strip().split("=")[1], 16)
+            _PWR["uv"] = bool(v & 0x1 or v & 0x10000)
+        except Exception:
+            pass
+    return _PWR["uv"]
+
+
+def parse_state():
+    st = {"mode": "?", "tg": None, "last": None, "raw_last": None, "live": False, "age": 999,
+          "ber": None, "rssi": None, "net": "-", "ip_last": "?", "online": True}
+    mm = _cached(newest_log("MMDVM"), 140, _parse_mmdvm)
+    now = time.time()
+    st["mode"], st["ber"], st["rssi"] = mm["mode"], mm["ber"], mm["rssi"]
+    if mm["src"]:
+        st["tg"] = mm["tg"]
+        st["raw_last"] = mm["src"]
+        st["last"] = resolve_id(mm["src"]) or mm["src"]
+        if mm["start"] is not None:
+            st["age"] = now - mm["start"]
+        # live from voice header until end-of-transmission, capped; a large
+        # negative age (clock not yet synced) is not "live"
+        st["live"] = mm["open"] and -5 <= st["age"] <= TX_CAP
+    gw = _cached(newest_log("DMRGateway"), 80, _parse_gw)
+    st["net"] = "%dNET✓" % len(gw["nets"]) if gw["nets"] else "-"
+    st["why"] = why_not_tx(gw["fail"])
+    st["uv"] = under_voltage()
     ip, online = get_net_info()
     st["ip_last"] = ip.split(".")[-1]
     st["online"] = online
@@ -358,6 +522,9 @@ def draw_status(dev, st):
     draw_comet(d, 0)
     if not CONFIGURED:
         d.text((3, 19), "SET CALLSIGN + ID", font=F_BODY, fill=1)
+    elif st.get("why"):
+        d.rectangle([0, 17, 127, 32], fill=1)
+        d.text((3, 19), _fit(d, "", st["why"], 121), font=F_BODY, fill=0)
     elif st["live"] and st["last"] and st["tg"]:
         if st["last"] == CALLSIGN or st["raw_last"] == DMR_ID:
             line = _fit(d, "TX → ", tg_label(st["tg"]), 121)
@@ -390,7 +557,7 @@ def draw_status(dev, st):
     d.text((3, 34), lh, font=F_BODY, fill=1)
     d.line([0, 50, 127, 50], fill=1)
     icon = "NET✓" if st["online"] else "NET✗"
-    d.text((3, 52), icon + " " + st["mode"], font=F_SMALL, fill=1)
+    d.text((3, 52), icon + " " + st["mode"] + ("  UV!" if st.get("uv") else ""), font=F_SMALL, fill=1)
     clk = datetime.now().strftime("%-I:%M%p")
     cw = d.textlength(clk, font=F_SMALL)
     d.text((124 - cw, 52), clk, font=F_SMALL, fill=1)
@@ -424,7 +591,7 @@ def draw_vitals(dev, st):
         la = "%.2f" % os.getloadavg()[0]
     except Exception:
         la = "--"
-    d.text((3, 48), "LOAD  " + la, font=F_BODY, fill=1)
+    d.text((3, 48), "LOAD  " + la + ("  UV!" if under_voltage() else ""), font=F_BODY, fill=1)
     dev.display(img)
 
 
@@ -448,7 +615,7 @@ def splash(dev, pet_wave):
     x = 2 + pet_wave.width + 6
     d.text((x, 4), CALLSIGN[:8], font=F_TITLE, fill=1)
     d.text((x, 26), "HOTSPOT", font=F_HEAD, fill=1)
-    d.text((x, 42), "dash v1.6", font=F_SMALL, fill=1)
+    d.text((x, 42), "dash v1.7", font=F_SMALL, fill=1)
     d.text((x, 53), "by nyx ♥", font=F_SMALL, fill=1)
     dev.display(img)
     time.sleep(2.5)
@@ -468,10 +635,12 @@ def main():
     print("panel ready (type %s)" % t, flush=True)
     pet_wave = rows_to_image(PET_WAVE)
     pet_idle = rows_to_image(PET_IDLE)
+    start_net_worker()
     splash(dev, pet_wave)
     car = {"last_activity": time.time(), "idx": 1, "flip": time.time(), "rotating": False}
     while True:
         try:
+            refresh_identity()
             st = parse_state()
             now = time.time()
             if st["live"]:

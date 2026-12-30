@@ -3,7 +3,7 @@ Description=MortemHive Hotspot OLED Dashboard
 After=mmdvmhost.service
 
 [Service]
-ExecStart=/usr/local/sbin/hotspot-oled-dash.py
+ExecStart=/opt/mortemhive/bin/hotspot-oled-dash.py
 Restart=always
 RestartSec=5
 Nice=10

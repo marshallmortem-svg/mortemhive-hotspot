@@ -1,0 +1,4 @@
+# SHA-256 of the Pi-Star base ZIP the build is allowed to use. Fill in the
+# 64-hex digest of YOUR verified copy (first build prints it), then commit.
+# Format: <sha256>  <filename>
+UNSET  Pi-Star_RPi_V4.2.3_18-Apr-2025.zip
