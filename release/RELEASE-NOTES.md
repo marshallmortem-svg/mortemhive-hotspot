@@ -81,7 +81,7 @@ Flash-and-go Pi-Star SD image for **Raspberry Pi Zero W (v1.1) + MMDVM hat** (SS
 
 ## Base
 - **Pi-Star 4.2.3 / kernel 5.10.103** — predates CVE-2026-31648
-- Custom OLED dashboard (status / wi-fi / system / mascot screens, inverted TX strip, liveness comet)
+- Custom OLED dashboard (status / wi-fi / system screens, inverted TX strip, liveness comet)
 - Reliability shields armed (hardware watchdog + freeze-reaper)
 
 **Flash:** Raspberry Pi Imager -> Use custom -> `MORTEMHIVE-Hotspot-v1.3.zip`

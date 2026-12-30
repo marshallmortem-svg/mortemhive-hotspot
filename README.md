@@ -27,7 +27,7 @@ commit `9316a820b9aae07d44469d6485376dad824c5b3f`.*)
 - **Pi-Star 4.2.3** (build 18-Apr-2025) / kernel **5.10.103** — predates CVE-2026-31648 (kernel held by apt)
 - **Custom OLED dashboard** (`hotspot-oled-dash.py`)
   - Status screen: callsign, network badge, last-heard talkgroup, TX strip (inverted when *you* transmit), clock — with a **liveness comet** orbiting the top-right corner every 0.5 s (a frozen dot means something's wrong)
-  - Idle carousel: status → Wi-Fi (dBm/SSID/IP) → system (temp/uptime/load) → mascot screen
+  - Idle carousel: status → Wi-Fi (dBm/SSID/IP) → system (temp/uptime/load)
   - Your callsign and DMR ID are read from `/etc/mmdvmhost` — nothing personal is baked in
 - **Reliability shields, armed by default**
   - systemd feeds the hardware watchdog (`RuntimeWatchdogSec=15`, the chip's maximum) — a truly hung system reboots itself
@@ -130,6 +130,6 @@ boot volume and power up.
 Built on **Pi-Star** (Andy Taylor, MW0MWZ) and the **MMDVM** ecosystem —
 MMDVMHost & DMRGateway by Jonathan Naylor, G4KLX (GPL). OLED rendering via
 [luma.oled](https://github.com/rm-hull/luma.oled). Dashboard, shields, image
-assembly and the liveness comet by **Nyx** of MortemHive.
+assembly and the liveness comet by MortemHive.
 
 Use at your own risk; amateur radio rules are yours to follow. 73 🖤

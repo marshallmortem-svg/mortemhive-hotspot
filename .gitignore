@@ -6,3 +6,4 @@ __pycache__/
 build/pii-audit.local
 review-rounds/
 _REVIEW-EVIDENCE.md
+previews/

@@ -78,7 +78,7 @@ On the radio, TGIF talkgroups are dialed in the 7-digit form: TGIF 3157 -> 40031
 ## 5. The OLED dashboard
 
 You should see a splash with your callsign, then rotating screens — status (last heard /
-talkgroup), Wi-Fi (dBm / SSID / IP), system (temp / uptime / load), and the mascot screen —
+talkgroup), Wi-Fi (dBm / SSID / IP), system (temp / uptime / load) —
 with a small two-dot "comet" circling the top-right corner of every screen. If the comet
 freezes, the Pi is struggling; that is its job.
 
